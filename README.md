@@ -6,6 +6,16 @@ Terminus wraps a model loop with **governed execution**: one policy file, fail-c
 guardrails, budgets/quotas, trace records, an approval closed loop, and an auditable
 export format. It is a research-grade prototype — see **Status** below.
 
+## 0.1.0 evidence snapshot
+
+- **Tests**: `401 passed, 1 skipped` (Python 3.12 locally; CI runs 3.11 and 3.12 on GitHub
+  Actions). The one skip is the real-`bwrap` sandbox smoke when the host cannot run `bwrap`.
+- **Sandboxed exec (real `bwrap` smoke, Ubuntu 24.04 as root)**: `echo ok` works; writing
+  outside the workdir fails (read-only root); writing inside the workdir works; network is
+  unreachable (`Errno 101`).
+- **Audit export**: `build` → `verify` ok; a tampered evidence file or manifest is
+  detected; HMAC-SHA256 signing verifies with the right key and fails with a wrong key.
+
 ## Highlights
 
 - **Single policy** (`terminus/policy.json`, or `POLICY=/path/to/policy.json`):
@@ -31,6 +41,7 @@ export format. It is a research-grade prototype — see **Status** below.
 python -m venv .venv && . .venv/bin/activate
 pip install -e .
 python -m terminus.run --task tasks/t1_smoke.json --provider mock --channel file
+# expect: run: exit=0 turns=8
 ```
 
 Real provider (OpenAI-compatible, e.g. DeepSeek): set `TERMINUS_PROVIDER_API_KEY`
