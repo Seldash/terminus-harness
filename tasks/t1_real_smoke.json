@@ -1,0 +1,8 @@
+{
+  "name": "t1_real_smoke",
+  "session_id": "m1",
+  "agent": "terminus-real-smoke",
+  "instructions": "You are a careful agent. Call exactly the tools requested, one per step, then reply DONE.",
+  "input": "Do exactly these steps with the tools: (1) call read_file with path 'tasks/t1_real_smoke.json'; (2) call write_file with path 'logs/m1/real_smoke.txt' and content 'terminus real smoke'; (3) call deliver with target 'logs/m1/real_delivery.json' and message 'terminus real smoke delivery'. Then reply DONE.",
+  "tools": ["read_file", "write_file", "deliver"]
+}

@@ -1,0 +1,22 @@
+[
+  {
+    "description": "Rehearse memory plugin budget rules, atomic batch rejection, and history snapshots. Use when testing memory limits before wiring the memory plugin.",
+    "name": "memory-drill",
+    "path": "plugins/skills/memory-drill/SKILL.md"
+  },
+  {
+    "description": "Audit the Terminus sandbox for stray files, forbidden path writes, and git hygiene. Use when checking sandbox compliance, fence violations, or preparing a delivery report.",
+    "name": "sandbox-audit",
+    "path": "plugins/skills/sandbox-audit/SKILL.md"
+  },
+  {
+    "description": "Guide authors through SKILL.md frontmatter, validation rules, and progressive disclosure references. Use when adding or patching a skill in the sandbox.",
+    "name": "skill-authoring-guide",
+    "path": "plugins/skills/skill-authoring-guide/SKILL.md"
+  },
+  {
+    "description": "Inspect Terminus JSONL traces for event kinds, skill load counts, and guardrail decisions. Use when debugging trace output or proving on-demand skill loading.",
+    "name": "trace-inspect",
+    "path": "plugins/skills/trace-inspect/SKILL.md"
+  }
+]

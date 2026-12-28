@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "deny_by_default": true,
+  "allow": {
+    "write": ["logs/"],
+    "net": [],
+    "deliver": ["logs/"]
+  },
+  "budget": {
+    "max_steps": 8,
+    "max_tool_calls": 50,
+    "max_cost_usd": 0.5
+  },
+  "context": {
+    "max_tokens": 9000,
+    "strategy": "trim_tool_outputs"
+  },
+  "approval": {
+    "scopes": [],
+    "approver": "deny"
+  },
+  "trace": {
+    "redact": true,
+    "max_bytes": 5000000,
+    "keep": 5
+  },
+  "identity": {
+    "user": "local"
+  },
+  "limits": {
+    "daily_runs": 200,
+    "daily_tokens": 500000
+  }
+}

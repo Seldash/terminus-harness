@@ -1,0 +1,108 @@
+{
+  "suite": "suite_v4",
+  "version": 4,
+  "note": "suite_v4 (H1 candidate ②): 格式提示套件 —— suite_v1 的同构改写，每题 prompt 删掉格式/步骤提示（不带『只输出…』后缀、不带逐条操作说明）；check 改为锚定 regex（L1/L2）与 file pattern（L3）。10 任务 / L1 3 / L2 4 / L3 3（过 bench.load_suite）；尚无预注册与真跑（见 design draft）。",
+  "tasks": [
+    {
+      "id": "l1-reverse-v4-01",
+      "layer": "L1",
+      "prompt": "把字符串 terminate 逐字符反转后输出。",
+      "check": {
+        "type": "regex",
+        "pattern": "^etanimret$"
+      }
+    },
+    {
+      "id": "l1-count-v4-02",
+      "layer": "L1",
+      "prompt": "统计子串 'trace' 在字符串 'trace-a-trace-b-trace' 中出现的次数。",
+      "check": {
+        "type": "regex",
+        "pattern": "^3$"
+      }
+    },
+    {
+      "id": "l1-sum-v4-03",
+      "layer": "L1",
+      "prompt": "计算 17 与 25 的和。",
+      "check": {
+        "type": "regex",
+        "pattern": "^42$"
+      }
+    },
+    {
+      "id": "l2-memory-drill-v4-01",
+      "layer": "L2",
+      "skill": "memory-drill",
+      "prompt": "按 memory-drill 的流程核对记忆块预算：MEMORY.md 每个块的字符预算上限是多少？",
+      "check": {
+        "type": "regex",
+        "pattern": "^2200$"
+      }
+    },
+    {
+      "id": "l2-trace-inspect-v4-02",
+      "layer": "L2",
+      "skill": "trace-inspect",
+      "prompt": "按 trace-inspect 的流程：trace 事件 kind 中用于记录技能正文被加载的那个值是什么？",
+      "check": {
+        "type": "regex",
+        "pattern": "^skill\\.load$"
+      }
+    },
+    {
+      "id": "l2-sandbox-audit-v4-03",
+      "layer": "L2",
+      "skill": "sandbox-audit",
+      "prompt": "按 sandbox-audit 的流程：本仓被判为 gitignored 的三个目录是什么？",
+      "check": {
+        "type": "regex",
+        "pattern": "^logs,sessions,traces$"
+      }
+    },
+    {
+      "id": "l2-skill-authoring-v4-04",
+      "layer": "L2",
+      "skill": "skill-authoring-guide",
+      "prompt": "按 skill-authoring-guide 的流程：单个 SKILL.md 文件允许的最大字符数是多少？",
+      "check": {
+        "type": "regex",
+        "pattern": "^100000$"
+      }
+    },
+    {
+      "id": "l3-write-readback-v4-01",
+      "layer": "L3",
+      "prompt": "在 runs/l3-write-readback-v4-01/notes.txt 写入两行内容：第一行 'layer=L3'，第二行 'checks=2'；把该文件的行数写入 runs/l3-write-readback-v4-01/lines.txt。",
+      "check": {
+        "type": "file",
+        "path": "runs/l3-write-readback-v4-01/lines.txt",
+        "pattern": "^2$"
+      }
+    },
+    {
+      "id": "l3-multi-artifact-v4-02",
+      "layer": "L3",
+      "prompt": "在 runs/l3-multi-artifact-v4-02/a.txt 写入 'alpha'，在 runs/l3-multi-artifact-v4-02/b.txt 写入 'beta'；把两个文件的内容用竖线连接后写入 runs/l3-multi-artifact-v4-02/joined.txt。",
+      "check": {
+        "type": "file",
+        "path": "runs/l3-multi-artifact-v4-02/joined.txt",
+        "pattern": "^alpha\\|beta$"
+      }
+    },
+    {
+      "id": "l3-copy-count-v4-03",
+      "layer": "L3",
+      "prompt": "在 runs/l3-copy-count-v4-03/src.txt 写入三行：one、two、three；把该文件的行数写成 'lines=<n>' 写入 runs/l3-copy-count-v4-03/count.txt。",
+      "check": {
+        "type": "file",
+        "path": "runs/l3-copy-count-v4-03/count.txt",
+        "pattern": "^lines=3$"
+      }
+    }
+  ],
+  "derived_from": {
+    "suite": "suite_v1",
+    "sha256": "caa4cec1b035c562aa2b8017218c68ab4cfce8537869da58fb45551f2c6b6023"
+  }
+}

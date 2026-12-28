@@ -1,0 +1,64 @@
+{
+  "_comment": "Per-model profile table: context window + optional watermark overrides, provider endpoint/pricing, and thinking controls. Precedence: explicit env / policy.context.* > this table[model] > provider defaults. Vendor specs are C-grade (charter 0.4): fill only after verifying official docs and set source + verified_at; empty by default -> auto thresholds stay disabled unless policy/env sets a window. Keys are never stored here: use key_env to name the env var that holds the key. thinking/reasoning_effort map to DeepSeek thinking-mode request fields (docs: api-docs.deepseek.com/guides/thinking_mode). 2026-12-27: DeepSeek entries filled (C-grade, note research/2026-12-27-44-modeltable-deepseek.md): window 1048576 (=1Mi); price_in/out_per_m = PEAK cache-miss USD/1M (conservative upper bound; off-peak = half; cache-hit lower). base_url/key_env/thinking/reasoning_effort left unset (code defaults already match official docs).",
+  "_schema": {
+    "<model>": {
+      "window_tokens": 0,
+      "source": "https://...",
+      "verified_at": "YYYY-MM-DD",
+      "soft_ratio": "(optional)",
+      "hard_ratio": "(optional)",
+      "output_reserve": "(optional)",
+      "base_url": "(optional)",
+      "key_env": "(optional)",
+      "price_in_per_m": "(optional)",
+      "price_out_per_m": "(optional)",
+      "timeout_s": "(optional)",
+      "thinking": "(optional: enabled|disabled)",
+      "reasoning_effort": "(optional: low|high|max)"
+    },
+    "providers": {
+      "<name>": {
+        "base_url": "https://...",
+        "model": "model-id",
+        "key_env": "(optional env var name; default TERMINUS_PROVIDER_KEY_<NAME>)",
+        "timeout_s": "(optional)",
+        "price_in_per_m": "(optional)",
+        "price_out_per_m": "(optional)",
+        "source": "(optional URL)",
+        "verified_at": "(optional YYYY-MM-DD)"
+      }
+    }
+  },
+  "providers": {
+    "qwen": {
+      "base_url": "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1",
+      "model": "qwen4-35b-a3b",
+      "key_env": "TERMINUS_PROVIDER_KEY_QWEN",
+      "source": "https://platform.qianwenai.com/home/api-keys",
+      "verified_at": "2026-12-27"
+    }
+  },
+  "models": {
+    "deepseek-flash": {
+      "window_tokens": 1048576,
+      "price_in_per_m": 0.3,
+      "price_out_per_m": 1.2,
+      "source": "https://api-docs.deepseek.com/quick_start/pricing/",
+      "verified_at": "2026-12-27"
+    },
+    "deepseek-v4-pro": {
+      "window_tokens": 1048576,
+      "price_in_per_m": 1.32,
+      "price_out_per_m": 3.96,
+      "source": "https://api-docs.deepseek.com/quick_start/pricing/",
+      "verified_at": "2026-12-27"
+    },
+    "qwen4-35b-a3b": {
+      "window_tokens": 1000000,
+      "price_in_per_m": 0.06,
+      "price_out_per_m": 0.36,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/qwen4-35b-a3b",
+      "verified_at": "2026-12-27"
+    }
+  }
+}

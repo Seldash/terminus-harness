@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "terminus-harness"
+version = "0.1.0"
+description = "Terminus: a thin, pluggable, self-built agent harness (independent of hermes)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Terminus project" }]
+dependencies = []
+
+[project.scripts]
+terminus = "terminus.run:main"
+
+[tool.setuptools.packages.find]
+include = ["terminus*"]
+
+[tool.setuptools.package-data]
+terminus = ["policy.json", "model_windows.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

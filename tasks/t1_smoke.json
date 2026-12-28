@@ -1,0 +1,32 @@
+{
+  "name": "t1_smoke",
+  "session_id": "m1",
+  "agent": "terminus-smoke",
+  "instructions": "Deterministic smoke task: one read-only call, one write under logs/, one deliver under logs/.",
+  "input": "Read the smoke task, write a note under logs/, then deliver it.",
+  "tools": ["read_file", "write_file", "deliver"],
+  "steps": [
+    {
+      "content": "reading tasks/t1_smoke.json (read-only)",
+      "tool_call": {"name": "read_file", "args": {"path": "tasks/t1_smoke.json"}}
+    },
+    {
+      "content": "writing the smoke note under logs/",
+      "tool_call": {
+        "name": "write_file",
+        "args": {"path": "logs/m1/note.txt", "content": "terminus smoke note"}
+      }
+    },
+    {
+      "content": "delivering the smoke note under logs/",
+      "tool_call": {
+        "name": "deliver",
+        "args": {"target": "logs/m1/delivery.json", "message": "terminus smoke delivery", "note": "logs/m1/note.txt"}
+      }
+    },
+    {
+      "content": "smoke task complete",
+      "tool_call": null
+    }
+  ]
+}

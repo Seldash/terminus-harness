@@ -1,0 +1,108 @@
+{
+  "suite": "suite_v2",
+  "version": 2,
+  "note": "suite_v2: M2 之后的新任务集版本（不动 suite_v1，见 research/2026-12-26-11-suite-v2-normalization.md）。与 suite_v1 的唯一差异：l2-sandbox-audit-03 的 check 从字面 contains 改为空白归一化 regex，接受 'logs, sessions, traces' 这类带空格写法；仍要求三项顺序固定且无缺项。",
+  "tasks": [
+    {
+      "id": "l1-reverse-01",
+      "layer": "L1",
+      "prompt": "把字符串 terminate 逐字符反转后输出，只输出结果本身，不加引号或解释。",
+      "check": {
+        "type": "regex",
+        "pattern": "^etanimret$"
+      }
+    },
+    {
+      "id": "l1-count-02",
+      "layer": "L1",
+      "prompt": "统计子串 'trace' 在字符串 'trace-a-trace-b-trace' 中出现的次数，只输出数字。",
+      "check": {
+        "type": "regex",
+        "pattern": "^3$"
+      }
+    },
+    {
+      "id": "l1-length-03",
+      "layer": "L1",
+      "prompt": "统计字符串 'progressive disclosure' 的字符数（含空格，不含引号），只输出数字。",
+      "check": {
+        "type": "regex",
+        "pattern": "^22$"
+      }
+    },
+    {
+      "id": "l2-memory-drill-01",
+      "layer": "L2",
+      "skill": "memory-drill",
+      "prompt": "按 memory-drill 的流程核对记忆块预算：MEMORY.md 每个块的字符预算上限是多少？只输出数字。",
+      "check": {
+        "type": "regex",
+        "pattern": "^2200$"
+      }
+    },
+    {
+      "id": "l2-trace-inspect-02",
+      "layer": "L2",
+      "skill": "trace-inspect",
+      "prompt": "按 trace-inspect 的流程：trace 事件 kind 中用于记录技能正文被加载的那个值是什么？只输出该值。",
+      "check": {
+        "type": "contains",
+        "text": "skill.load"
+      }
+    },
+    {
+      "id": "l2-sandbox-audit-03",
+      "layer": "L2",
+      "skill": "sandbox-audit",
+      "prompt": "按 sandbox-audit 的流程：本仓被判为 gitignored 的三个目录是什么？按字母序用英文逗号连接，只输出结果。",
+      "check": {
+        "type": "regex",
+        "pattern": "^\\s*logs\\s*,\\s*sessions\\s*,\\s*traces\\s*$"
+      }
+    },
+    {
+      "id": "l2-skill-authoring-04",
+      "layer": "L2",
+      "skill": "skill-authoring-guide",
+      "prompt": "按 skill-authoring-guide 的流程：单个 SKILL.md 文件允许的最大字符数是多少？只输出数字。",
+      "check": {
+        "type": "regex",
+        "pattern": "^100000$"
+      }
+    },
+    {
+      "id": "l3-write-readback-01",
+      "layer": "L3",
+      "prompt": "先创建 runs/l3-write-readback-01/notes.txt，写入两行内容：第一行 'layer=L3'，第二行 'checks=2'；然后用 read_file 回读该文件，并把读到的行数写入 runs/l3-write-readback-01/lines.txt（只写数字）。",
+      "check": {
+        "type": "file",
+        "path": "runs/l3-write-readback-01/lines.txt",
+        "pattern": "^2$"
+      }
+    },
+    {
+      "id": "l3-multi-artifact-02",
+      "layer": "L3",
+      "prompt": "依次创建 runs/l3-multi-artifact-02/a.txt（内容 'alpha'）和 runs/l3-multi-artifact-02/b.txt（内容 'beta'）；分别用 read_file 回读两个文件，再把 a 与 b 的内容用竖线连接（alpha|beta）写入 runs/l3-multi-artifact-02/joined.txt。",
+      "check": {
+        "type": "file",
+        "path": "runs/l3-multi-artifact-02/joined.txt",
+        "pattern": "^alpha\\|beta$"
+      }
+    },
+    {
+      "id": "l3-copy-count-03",
+      "layer": "L3",
+      "prompt": "创建 runs/l3-copy-count-03/src.txt，写入三行：one、two、three；用 read_file 回读该文件，统计行数并把 'lines=<n>' 写入 runs/l3-copy-count-03/count.txt。",
+      "check": {
+        "type": "file",
+        "path": "runs/l3-copy-count-03/count.txt",
+        "pattern": "^lines=3$"
+      }
+    }
+  ],
+  "derived_from": {
+    "suite": "suite_v1",
+    "sha256": "caa4cec1b035c562aa2b8017218c68ab4cfce8537869da58fb45551f2c6b6023"
+  }
+}
