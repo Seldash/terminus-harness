@@ -3,7 +3,7 @@
 Isolation model (S1-S6 of the plugin-sandbox wiring design): each tool call gets a
 fresh bwrap sandbox with --unshare-net/--unshare-pid/--die-with-parent/--new-session,
 a read-only host root, the state root bound read-write at the same path (cwd), the
-plugin dir bound read-only at /plugin, a cleared environment (only PATH, HOME and
+plugin dir bound read-only at its own path, a cleared environment (only PATH, HOME and
 TERMINUS_SANDBOX=1) and a 15s timeout / 64KB output cap. A missing or unusable
 bwrap is reported as an error: this module never falls back to in-process calls.
 """
@@ -50,10 +50,13 @@ class PluginSandbox:
 
     def build_argv(self, plugin_dir: Path, workdir: Path, exe: str | None = None) -> list[str]:
         root = str(Path(workdir).resolve())
+        pdir = str(Path(plugin_dir).resolve())
+        under_tmp = any(x == "/tmp" or x.startswith("/tmp/") for x in (root, pdir, str(RUNNER)))
+        tmpfs = [] if under_tmp else ["--tmpfs", "/tmp"]
         return [
             exe or self.bwrap, "--unshare-net", "--unshare-pid", "--die-with-parent", "--new-session",
-            "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
-            "--bind", root, root, "--ro-bind", str(Path(plugin_dir).resolve()), "/plugin",
+            "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", *tmpfs,
+            "--bind", root, root, "--ro-bind", pdir, pdir,
             "--clearenv", "--setenv", "PATH", os.environ.get("PATH", "/usr/bin:/bin"),
             "--setenv", "HOME", root, "--setenv", "TERMINUS_SANDBOX", "1", "--chdir", root,
             "--", sys.executable, str(RUNNER),
@@ -63,7 +66,7 @@ class PluginSandbox:
         exe = shutil.which(self.bwrap)
         if not exe:
             return {"ok": False, "output": "", "error": f"sandbox unavailable: {self.bwrap!r} not found in PATH"}
-        payload = json.dumps({"plugin_dir": "/plugin", "args": args if isinstance(args, dict) else {}})
+        payload = json.dumps({"plugin_dir": str(Path(plugin_dir).resolve()), "args": args if isinstance(args, dict) else {}})
         try:
             argv = self.build_argv(plugin_dir, workdir, exe)
             p = subprocess.run(argv, input=payload.encode("utf-8"), capture_output=True,

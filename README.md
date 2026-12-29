@@ -6,9 +6,9 @@ Terminus wraps a model loop with **governed execution**: one policy file, fail-c
 guardrails, budgets/quotas, trace records, an approval closed loop, and an auditable
 export format. It is a research-grade prototype — see **Status** below.
 
-## 0.1.1 evidence snapshot
+## 0.1.2 evidence snapshot
 
-- **Tests**: `470 passed, 1 skipped` (Python 3.12 locally; CI runs 3.11 and 3.12 on GitHub
+- **Tests**: `471 passed, 1 skipped` (Python 3.12 locally; CI runs 3.11 and 3.12 on GitHub
   Actions). The one skip is the real-`bwrap` sandbox smoke when the host cannot run `bwrap`.
 - **Sandboxed exec (real `bwrap` smoke, Ubuntu 24.04 as root)**: `echo ok` works; writing
   outside the workdir fails (read-only root); writing inside the workdir works; network is
@@ -19,6 +19,14 @@ export format. It is a research-grade prototype — see **Status** below.
   import guard, symlink rejection, version anti-rollback and an audit JSONL; optional
   adapters for `provider`, `channel`, `context`, `exporter` and `tool` plugins;
   `--sandbox-tools` runs `kind=tool` plugins per call inside `bwrap` (fail-closed).
+- **Plugin sandbox (real `bwrap` smoke, Ubuntu 24.04 as root)**: with `--sandbox-tools`,
+  writing inside the state root works; writing to `/etc` fails (`Errno 30`, read-only);
+  network is unreachable (`Errno 101`); env is cleared to
+  `HOME/LC_CTYPE/PATH/PWD/TERMINUS_SANDBOX`; the plugin dir is remounted read-only at
+  its own path. On a non-root host without user namespaces startup exits 2 (fail-closed).
+- **`--with-plugins` A/B (suite_v1, deepseek-flash, pre-registered, single run)**:
+  off 5/10 passed (60,501 tokens) vs on 10/10 passed (25,947 tokens); total 86,448 of
+  the 300,000-token cap. L2 tasks are skill-targeted, so this is descriptive only.
 - **Shared library & memory audit**: `--role` (policy `identity.roles`); shared
   skills/memory are read-only with `all` / `roles:a,b` / `private:<role>` scopes;
   memory writes append a hash-chained audit line (`logs/memory-audit.jsonl`, metadata

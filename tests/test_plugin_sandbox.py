@@ -41,12 +41,21 @@ def test_build_argv_has_isolation_binds_and_clearenv(tmp_path):
     assert argv[argv.index("--ro-bind") + 1:argv.index("--ro-bind") + 3] == ["/", "/"]
     i = argv.index("--bind")
     assert argv[i + 1:i + 3] == [str(wd.resolve()), str(wd.resolve())]
-    j = argv.index("/plugin")
-    assert argv[j - 1] == str(plugin.resolve())
+    j = argv.index(str(plugin.resolve()))
+    assert argv[j - 1:j + 2] == ["--ro-bind", str(plugin.resolve()), str(plugin.resolve())]
+    assert "/plugin" not in argv
     si = argv.index("--setenv")
     assert argv[si + 1] == "PATH" and argv[argv.index("--clearenv") + 1] == "--setenv"
     assert "TERMINUS_SANDBOX" in argv and argv[argv.index("TERMINUS_SANDBOX") + 1] == "1"
     assert argv[-2:] == [sys.executable, str(HERE / "terminus" / "plugin_runner.py")]
+
+
+def test_tmpfs_skipped_only_when_paths_under_tmp(tmp_path):
+    sb = PluginSandbox()
+    under = sb.build_argv(Path("/tmp/x/p"), Path("/tmp/x/w"))
+    assert "--tmpfs" not in under
+    outside = sb.build_argv(Path("/srv/plugins/p"), Path("/srv/work"))
+    assert "--tmpfs" in outside and outside[outside.index("--tmpfs") + 1] == "/tmp"
 
 
 def test_runner_protocol_sync_async_stdout_and_errors(tmp_path):
