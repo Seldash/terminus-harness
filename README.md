@@ -6,10 +6,17 @@ Terminus wraps a model loop with **governed execution**: one policy file, fail-c
 guardrails, budgets/quotas, trace records, an approval closed loop, and an auditable
 export format. It is a research-grade prototype — see **Status** below.
 
-## 0.1.2 evidence snapshot
+## 0.1.3 evidence snapshot
 
-- **Tests**: `471 passed, 1 skipped` (Python 3.12 locally; CI runs 3.11 and 3.12 on GitHub
-  Actions). The one skip is the real-`bwrap` sandbox smoke when the host cannot run `bwrap`.
+- **Tests**: `493 passed, 1 skipped` in the staged tree (`519 passed, 1 skipped` in the full
+  repository; CI runs Python 3.11 and 3.12 on GitHub Actions). The one skip is the
+  real-`bwrap` sandbox smoke when the host cannot run `bwrap`.
+- **Hard token budget (B-57)**: optional `policy.budget.max_total_tokens` or
+  `TERMINUS_MAX_TOTAL_TOKENS`; the provider wrapper aborts before the next model call once
+  cumulative `usage.total_tokens` reaches the cap (`BudgetExceeded`); the last in-flight
+  call may still overshoot slightly.
+- **Step budget**: `agent.MAX_STEPS = 24` (was 8); policy `budget.max_steps` is honoured
+  up to 24; regression tests cover both the >8 path and the 24 ceiling.
 - **Sandboxed exec (real `bwrap` smoke, Ubuntu 24.04 as root)**: `echo ok` works; writing
   outside the workdir fails (read-only root); writing inside the workdir works; network is
   unreachable (`Errno 101`).
@@ -33,6 +40,10 @@ export format. It is a research-grade prototype — see **Status** below.
   only), and the shared-memory publish API rejects duplicate IDs and over-cap records.
 - **Observability**: `python -m terminus.metrics traces/<trace>.jsonl` emits a `metrics/v1`
   JSON summary (model/tool/guardrail event counts, usage presence, handoff count).
+- **Independent heterogeneous review (opt-in)**: `python -m terminus.hetero_review --provider qwen
+  --file <artifact> --out review.json [--primary prev.json]` asks a second provider to review
+  code/evidence and validates a strict JSON verdict (`pass|fail|uncertain` + findings);
+  reports record provider/model, prompt & subject sha256 and usage; malformed reviews fail closed.
 
 ## Highlights
 
@@ -132,10 +143,19 @@ evaluation helper.)
   runs `kind=tool` plugins per call under `bwrap`; it still exposes host files read-only
   (`--ro-bind / /`, same as the `exec` tool), does not persist module-level plugin state
   between calls, and requires `bwrap` plus unprivileged user namespaces (or root). Other
-  plugin kinds are not sandboxed.
+  plugin kinds are not sandboxed. Plugin loading/import always happens in-process (also
+  with `--sandbox-tools`), so plugin top-level code runs with host privileges — point
+  plugin dirs at trusted code only. The 64KB output cap is applied after the child exits
+  (stderr uncapped), so a misbehaving plugin can still cause host memory pressure.
 - `--with-exporters` is best-effort (errors recorded, exit code untouched); context
   plugin violations exit 3; unknown/misconfigured selectors exit 2 before creating
   artifacts.
+
+## Documentation
+
+- Module notes (original module docstrings): `docs/modules/`
+- Changelog: `CHANGELOG.md`
+- Contributing guide: `CONTRIBUTING.md`
 
 ## License
 

@@ -44,5 +44,14 @@ details or secrets in a public issue).
   unprivileged user namespaces, `bwrap` may need privileges.
 - External plugin sandboxing covers only `kind=tool`; `provider`, `channel`, `context`
   and `exporter` plugins run in-process.
+- Plugin dirs are always imported in-process when loaded (including with
+  `--sandbox-tools`): module top-level code runs with host privileges before any
+  sandboxed call. Keep `plugins_ext/` / `TERMINUS_PLUGINS_PATH` pointed at trusted
+  directories only; the AST guard is not a containment boundary.
+- The sandbox output cap is checked after `subprocess.run` buffers stdout/stderr, and
+  stderr is not size-capped; a misbehaving tool plugin can still cause host memory
+  pressure through unbounded output.
+- The token hard budget is checked before each provider call; a single in-flight call can
+  still overshoot the cap by its own usage. It is a cost guard, not a hard real-time limit.
 - No multi-tenant identity or rate limiting; single-user scope only.
 - No telemetry is collected.

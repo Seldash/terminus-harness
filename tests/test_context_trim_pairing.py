@@ -41,10 +41,11 @@ def test_fallback_drops_assistant_and_tool_pair_together():
     msgs = _paired_msgs()
     plan = ContextBudget(budget_tokens=40, strategy="trim_tool_outputs", keep_recent_tools=0).plan(msgs)
     _assert_no_orphan_tool(plan, msgs)
-    # the oldest pair (assistant 2 + tool 3) is dropped as a unit, not the assistant alone
+    # the oldest pair (assistant 2 + tool 3) is dropped as a unit, not the assistant alone;
+    # with keep_recent_tools=0 the newer tool output (5) is excerpted, so that pair can stay
     assert 2 not in plan.kept_indices and 3 not in plan.kept_indices
-    assert plan.dropped_indices == [1, 2, 3, 4, 5]
-    assert [m["role"] for m in plan.messages] == ["system", "user"]
+    assert plan.dropped_indices == [1, 2, 3] and plan.trimmed_indices == [5]
+    assert [m["role"] for m in plan.messages] == ["system", "assistant", "tool", "user"]
 
 
 def test_protected_tool_is_excerpted_not_orphaned():

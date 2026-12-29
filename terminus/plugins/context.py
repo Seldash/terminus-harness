@@ -1,49 +1,6 @@
 """ContextBudget (kind="context", D9 prototype): deterministic context trimming.
 
-This is a prototype interface slot for 总纲 §5 D9 / T5: context is an explicit
-budget, not an unbounded pile of tokens. It stays outside the frozen core; run.py
-is intentionally not wired to it yet (the slot is left for a later integration).
-
-API
-    ContextBudget(budget_tokens=..., strategy=..., keep_recent=..., keep_recent_tools=...)
-      .plan(messages, budget_tokens=None) -> BudgetResult
-      .fit(messages, budget_tokens=None)  -> trimmed list[dict]
-      .load(ctx) / .health() / .teardown()   (Plugin protocol, kind="context")
-    fit_messages(messages, budget_tokens, ...) -> list[dict]   (pure convenience)
-    compare_strategies(messages, budget_tokens) -> list[StrategyReport]
-
-Strategies
-    drop_oldest       keep system + last user (mandatory), then the newest suffix
-                      of the remaining messages that fits; oldest dropped first.
-    trim_tool_outputs keep the skeleton (roles/order intact); first replace the
-                      content of older tool results with a short marker, keeping
-                      the most recent keep_recent_tools results intact; if still
-                      over budget, drop the oldest non-mandatory messages.  The
-                      keep_recent_tools results are never dropped: when the
-                      fallback would have to drop one, its content is replaced
-                      by a bounded head+tail excerpt (tool_excerpt_tokens).
-    head_tail         keep system + last user, the newest keep_recent messages,
-                      and the first user message ("head"); drop the middle.
-
-Mandatory rules (all strategies)
-    * every system message is kept, in its original position;
-    * the last user message is kept (if there is no user message, the last
-      message is kept as the latest necessary message);
-    * messages are never reordered, synthesized, or assigned a new role;
-    * if the mandatory messages alone exceed the budget they are still returned
-      in full and BudgetResult.fits is False (the budget is a soft limit only
-      against dropping required context);
-    * same input -> same output (no randomness, no clock, no hash ordering).
-
-Token accounting (deliberately approximate, stdlib only)
-    message_tokens(m) = MESSAGE_OVERHEAD (4) + ceil(len(utf8(content)) / 4)
-                        + ceil(len(utf8(name)) / 4)
-    ASCII text is ~4 bytes/token (reasonable); CJK text is 3 bytes/char, so this
-    counts ~0.75 token per CJK char and therefore *underestimates* CJK-heavy
-    text by roughly 1.5-2x versus common BPE tokenizers. It is a stable relative
-    metric for comparing strategies, not a billing-grade count; tool_call /
-    extra metadata is not counted. Replace with a real tokenizer at the
-    integration point if exact accounting matters.
+Full notes: docs/modules/plugins/context.md
 """
 
 from __future__ import annotations
@@ -69,9 +26,6 @@ DEFAULT_CONFIG = {
 }
 
 
-# ---------------------------------------------------------------------------
-# Token accounting
-# ---------------------------------------------------------------------------
 
 
 def estimate_tokens(text: object) -> int:
@@ -91,9 +45,6 @@ def message_tokens(message: dict) -> int:
     )
 
 
-# ---------------------------------------------------------------------------
-# Validation / index helpers
-# ---------------------------------------------------------------------------
 
 
 def _check_budget(value: object) -> int:
@@ -147,8 +98,8 @@ def _mandatory_indices(messages: list[dict]) -> set[int]:
             last_user = i
     if last_user is not None:
         mandatory.add(last_user)
-    elif messages:
-        mandatory.add(len(messages) - 1)
+    elif messages and messages[-1].get("role") != "tool":
+        mandatory.add(len(messages) - 1)  # a trailing tool must never be kept as a mandatory orphan
     return mandatory
 
 
@@ -194,9 +145,6 @@ def _excerpt(text: str, max_tokens: int) -> str:
     return head + marker + tail
 
 
-# ---------------------------------------------------------------------------
-# Result types
-# ---------------------------------------------------------------------------
 
 
 @dataclass
@@ -245,9 +193,6 @@ class StrategyReport:
     fits: bool
 
 
-# ---------------------------------------------------------------------------
-# Strategy implementations: return (kept_indices sorted, work copies, trimmed, dropped)
-# ---------------------------------------------------------------------------
 
 
 def _select_drop_oldest(messages: list[dict], mandatory: set[int], budget: int):
@@ -282,7 +227,8 @@ def _select_trim_tool_outputs(
         i for i, m in enumerate(work) if m.get("role") == "tool" and i not in mandatory
     ]
     protected = set(tool_positions[-keep_recent_tools:]) if keep_recent_tools > 0 else set()
-    tool_idx = tool_positions[:-keep_recent_tools] if len(tool_positions) > keep_recent_tools else []
+    tool_idx = (tool_positions[: len(tool_positions) - keep_recent_tools]
+                if len(tool_positions) > keep_recent_tools else [])
 
     if total > budget:
         for i in tool_idx:  # oldest first
@@ -329,7 +275,7 @@ def _select_trim_tool_outputs(
             if i in mandatory or i not in kept:
                 continue
             if i in protected and tool_excerpt_tokens > 0:
-                # never drop the keep_recent_tools results: excerpt instead
+                # prefer excerpting keep_recent_tools results; drop the pair only if the budget cannot fit
                 headroom = budget - (total - costs[i])
                 cap = tool_excerpt_tokens if headroom <= 0 else min(tool_excerpt_tokens, headroom - 6)
                 old = work[i].get("content")
@@ -390,9 +336,6 @@ def _select_head_tail(
     return work, ordered, [], dropped
 
 
-# ---------------------------------------------------------------------------
-# Public component / plugin
-# ---------------------------------------------------------------------------
 
 
 class ContextBudget:
@@ -555,6 +498,7 @@ def fit_messages(
     strategy: str = RECOMMENDED_STRATEGY,
     keep_recent: int = 2,
     keep_recent_tools: int = 1,
+    tool_excerpt_tokens: int = DEFAULT_TOOL_EXCERPT_TOKENS,
 ) -> list[dict]:
     """Pure one-shot helper for wiring into a future agent call site."""
     return ContextBudget(
@@ -562,12 +506,10 @@ def fit_messages(
         strategy=strategy,
         keep_recent=keep_recent,
         keep_recent_tools=keep_recent_tools,
+        tool_excerpt_tokens=tool_excerpt_tokens,
     ).fit(messages)
 
 
-# ---------------------------------------------------------------------------
-# Strategy comparison + demo
-# ---------------------------------------------------------------------------
 
 
 def compare_strategies(
@@ -619,20 +561,9 @@ def demo_messages() -> list[dict]:
         {"role": "system", "content": "You are Terminus, a careful repository audit agent."},
         {"role": "user", "content": "Task T: audit the sandbox repo and report risky files."},
     ]
-    for i in range(3):
-        messages.append({"role": "assistant", "content": f"Step {i + 1}: reading module_{i}.py"})
-        messages.append(
-            {
-                "role": "tool",
-                "name": "read_file",
-                "content": (
-                    f"FILE-{i} module_{i}.py\n"
-                    + ("def handler(x): return x * 2  # filler line for token budget\n" * 16)
-                ),
-            }
-        )
-    messages.append({"role": "user", "content": "Now focus on the context budget question."})
-    for i in range(3, 5):
+    for i in range(5):
+        if i == 3:
+            messages.append({"role": "user", "content": "Now focus on the context budget question."})
         messages.append({"role": "assistant", "content": f"Step {i + 1}: reading module_{i}.py"})
         messages.append(
             {

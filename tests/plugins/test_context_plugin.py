@@ -135,8 +135,13 @@ def test_no_user_message_falls_back_to_last_message_as_mandatory():
     ]
     plan = ContextBudget(budget_tokens=80, strategy="drop_oldest").plan(msgs)
     assert 0 in plan.kept_indices
-    assert len(msgs) - 1 in plan.kept_indices
-    assert plan.messages[-1]["role"] == "tool"
+    # a trailing tool may not be kept as a mandatory orphan: if the assistant is dropped the tool goes too
+    for pos, idx in enumerate(plan.kept_indices):
+        if msgs[idx]["role"] == "tool":
+            assert pos > 0 and msgs[plan.kept_indices[pos - 1]]["role"] == "assistant"
+            assert len(msgs) - 1 == idx
+        else:
+            assert idx != len(msgs) - 1
     assert plan.after_tokens <= 80
 
 

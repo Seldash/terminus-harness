@@ -501,12 +501,13 @@ def main(argv=None) -> int:
         stalled = hard_next and ok_tools == 0
         will_continue = hard_next and not stalled
         handoff_info = None
-        if will_continue:
-            next_id = f"{session_base}.h{seg + 1}"
+        if will_continue or stalled:  # stalled = hard watermark reached with zero successful tool calls
+            reason = "context_hard_limit" if will_continue else "no_progress"
+            next_id = f"{session_base}.h{seg + 1}" if will_continue else None
             doc = build_handoff_doc(
                 session,
                 trace,
-                reason="context_hard_limit",
+                reason=reason,
                 instructions=instructions,
                 meter=meter,
                 parent_session_id=prev_session_id,
@@ -516,47 +517,21 @@ def main(argv=None) -> int:
             trace.record(
                 {
                     "kind": "handoff",
-                    "name": "context_hard_limit",
+                    "name": reason,
                     "attrs": {
                         "from_session": seg_id,
                         "to_session": next_id,
                         "doc_sha256": written["sha256"],
-                        "reason": "context_hard_limit",
+                        "reason": reason,
                         "peak_prompt_tokens": pressure["peak_prompt_tokens"],
                         "window_tokens": pressure["window_tokens"],
                     },
                 }
             )
-            prev_doc_md = render_markdown(doc)
-            prev_session_id = seg_id
-            handoff_info = {"from": seg_id, "to": next_id, "reason": "context_hard_limit", "doc": written}
-        elif stalled:
-            # hard watermark reached but the segment had zero successful tool calls -> do not spin
-            doc = build_handoff_doc(
-                session,
-                trace,
-                reason="no_progress",
-                instructions=instructions,
-                meter=meter,
-                parent_session_id=prev_session_id,
-            )
-            doc["next_session_id"] = None
-            written = write_handoff(doc, root / "handoffs", keep=handoff_keep)
-            trace.record(
-                {
-                    "kind": "handoff",
-                    "name": "no_progress",
-                    "attrs": {
-                        "from_session": seg_id,
-                        "to_session": None,
-                        "doc_sha256": written["sha256"],
-                        "reason": "no_progress",
-                        "peak_prompt_tokens": pressure["peak_prompt_tokens"],
-                        "window_tokens": pressure["window_tokens"],
-                    },
-                }
-            )
-            handoff_info = {"from": seg_id, "to": None, "reason": "no_progress", "doc": written}
+            if will_continue:
+                prev_doc_md = render_markdown(doc)
+                prev_session_id = seg_id
+            handoff_info = {"from": seg_id, "to": next_id, "reason": reason, "doc": written}
         trace_path = root / "traces" / f"{trace.trace_id}.jsonl"
         trace.flush(trace_path)
         stamp_trace(trace_path, seg_id)

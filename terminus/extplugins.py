@@ -1,15 +1,9 @@
 """External plugin loader, import guard and minimal host (core-external, fail-closed).
 
-Manifest contract (api_version 1): <dir>/manifest.json with name, kind, version
-(X.Y.Z), api_version ("1"), entry (relative *.py in the plugin dir); the entry
-module exposes PLUGIN whose .kind equals manifest kind. Before importing an
-entry, every *.py in the plugin dir is AST-scanned: importing Terminus core-6
-internals (agent/guardrail/session/tool/trace/handoff, incl. relative imports)
-rejects the plugin. Invalid/duplicate/import-error plugins are skipped with
-errors. No sandbox: accepted entries run their top-level code on import.
+Full notes: docs/modules/extplugins.md
 """
 from __future__ import annotations
-import ast, importlib.util, json, re
+import ast, importlib.util, json, math, os, re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Mapping
@@ -37,7 +31,8 @@ def _manifest(raw: object, pdir: Path) -> tuple[dict | None, list[str]]:
     if Path(e).is_absolute() or ".." in Path(e).parts or not e.endswith(".py"): errs.append("invalid entry")
     elif not (pdir / e).is_file(): errs.append("entry not found")
     ts = raw.get("timeout_s")
-    if ts is not None and (isinstance(ts, bool) or not isinstance(ts, (int, float)) or ts <= 0):
+    if ts is not None and (isinstance(ts, bool) or not isinstance(ts, (int, float))
+                           or not math.isfinite(ts) or ts <= 0):
         errs.append("invalid timeout_s")
     return (None, errs) if errs else (raw, [])
 
@@ -50,7 +45,7 @@ def _check_source(path: Path, root: Path) -> list[dict]:
     rel = path.relative_to(root).as_posix()
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"))
-    except (OSError, SyntaxError) as exc:
+    except (OSError, SyntaxError, UnicodeDecodeError, RecursionError, MemoryError) as exc:
         return [{"file": rel, "line": 0, "code": "PARSE_ERROR", "detail": str(exc)}]
     out: list[dict] = []
     for node in ast.walk(tree):
@@ -59,10 +54,15 @@ def _check_source(path: Path, root: Path) -> list[dict]:
                 if _forbidden(alias.name):
                     out.append({"file": rel, "line": node.lineno, "code": "CORE_IMPORT", "detail": alias.name})
         elif isinstance(node, ast.ImportFrom):
+            names = [a.name for a in node.names]
+            hits = [n for n in names if n in CORE] if node.module in (None, "terminus") else []
             if node.level:
-                if node.module and node.module.split(".")[0] in CORE:
+                if (node.module and node.module.split(".")[0] in CORE) or (node.module is None and hits):
                     out.append({"file": rel, "line": node.lineno, "code": "CORE_IMPORT",
-                                "detail": "." * node.level + node.module})
+                                "detail": "." * node.level + (node.module or ",".join(hits))})
+            elif node.module == "terminus" and (hits or "*" in names):
+                out.append({"file": rel, "line": node.lineno, "code": "CORE_IMPORT",
+                            "detail": "from terminus import " + ",".join(names)})
             elif node.module and _forbidden(node.module):
                 out.append({"file": rel, "line": node.lineno, "code": "CORE_IMPORT", "detail": node.module})
     return out
@@ -105,9 +105,12 @@ def load_plugins(plugins_dir: Path, skip: set[str] | None = None) -> dict:
     root, reg, errs = Path(plugins_dir), {}, []
     if not root.is_dir():
         return {"plugins": reg, "errors": [f"plugins dir not found: {root}"]}
+    seen: set[str] = set()
     for d in sorted((x for x in root.iterdir() if x.is_dir() and not x.name.startswith(".")), key=lambda p: p.name):
         if skip and d.name in skip:
             continue
+        if d.is_symlink():
+            errs.append(f"{d.name}: SYMLINK plugin dir is not allowed"); continue
         try:
             raw = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
@@ -115,9 +118,13 @@ def load_plugins(plugins_dir: Path, skip: set[str] | None = None) -> dict:
         m, me = _manifest(raw, d)
         if m is None:
             errs.extend(f"{d.name}: {e}" for e in me); continue
-        if m["name"] in reg:
+        if m["name"] in seen:
             errs.append(f"{d.name}: duplicate plugin {m['name']!r}"); continue
-        bad = guard_plugin_dir(d)
+        seen.add(m["name"])
+        try:
+            bad = guard_plugin_dir(d)
+        except Exception as exc:  # noqa: BLE001 - never let a guard crash the host
+            errs.append(f"{d.name}: guard error: {type(exc).__name__}: {exc}"); continue
         if bad:
             errs.extend(f"{d.name}: {b['code']} {b['file']}:{b['line']} {b['detail']}" for b in bad)
             continue
@@ -133,7 +140,7 @@ def load_plugins(plugins_dir: Path, skip: set[str] | None = None) -> dict:
 
 def resolve_plugins_dir(root: Path | None = None, env: Mapping[str, str] | None = None) -> Path:
     """TERMINUS_PLUGINS_PATH > <root|TERMINUS_HOME|cwd>/plugins_ext."""
-    e = {} if env is None else env
+    e = os.environ if env is None else env
     explicit = e.get("TERMINUS_PLUGINS_PATH")
     if explicit:
         return Path(explicit)
@@ -190,9 +197,12 @@ class PluginHost:
             lines = [json.dumps({"ts": ts, "event": "load", "name": m["name"], "kind": m["kind"],
                                  "version": m["version"], "dir": m["dir"]}, sort_keys=True) for m in self.plugins.values()]
             lines += [json.dumps({"ts": ts, "event": "reject", "error": e}, sort_keys=True) for e in self.errors]
-            self.audit_path.parent.mkdir(parents=True, exist_ok=True)
-            with self.audit_path.open("a", encoding="utf-8") as fh:
-                fh.write("".join(x + "\n" for x in lines))
+            try:
+                self.audit_path.parent.mkdir(parents=True, exist_ok=True)
+                with self.audit_path.open("a", encoding="utf-8") as fh:
+                    fh.write("".join(x + "\n" for x in lines))
+            except OSError as exc:
+                self.errors.append(f"audit write error: {exc}")
 
     def by_kind(self, kind: str) -> list[dict]:
         return [m for m in self.plugins.values() if m["kind"] == kind]

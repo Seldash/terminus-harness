@@ -7,6 +7,9 @@ usage.prompt_tokens / after_est 的 EMA 因子换算近似真实 token（est*fac
 
 from __future__ import annotations
 
+import os
+
+from .budget import BudgetExceeded
 from .plugins.context import DEFAULT_TOOL_EXCERPT_TOKENS, STRATEGIES, ContextBudget
 
 DEFAULT_CALIBRATION = {"alpha": 0.5, "cold_start": 1.8, "min_factor": 1.0, "max_factor": 2.1,
@@ -126,32 +129,85 @@ class ContextBudgetProvider:
         return reply
 
 
+class TokenBudgetProvider:
+    """Hard cumulative-token budget (B-57): refuse the next call once usage >= cap."""
+
+    def __init__(self, inner, max_tokens: int):
+        if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens <= 0:
+            raise ValueError("budget.max_total_tokens must be a positive integer")
+        self.inner, self.max_tokens, self.total_tokens, self.hard_stops = inner, max_tokens, 0, 0
+
+    @property
+    def usage_total(self):
+        return getattr(self.inner, "usage_total", None)
+
+    @property
+    def cost_usd(self) -> float:
+        try:
+            return float(getattr(self.inner, "cost_usd", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    async def complete(self, messages: list, tools: list) -> dict:
+        if self.total_tokens >= self.max_tokens:
+            self.hard_stops += 1
+            raise BudgetExceeded(
+                f"cumulative tokens {self.total_tokens} >= budget.max_total_tokens {self.max_tokens}"
+            )
+        reply = await self.inner.complete(messages, tools)
+        usage = reply.get("usage") if isinstance(reply, dict) else None
+        if isinstance(usage, dict):
+            n = usage.get("total_tokens")
+            if not isinstance(n, (int, float)):
+                n = int(usage.get("prompt_tokens") or 0) + int(usage.get("completion_tokens") or 0)
+            self.total_tokens += int(n or 0)
+        return reply
+
+
+def _token_cap(policy: "dict | None") -> "int | None":
+    cap = None
+    if isinstance(policy, dict) and isinstance(policy.get("budget"), dict):
+        raw = policy["budget"].get("max_total_tokens")
+        if raw is not None:
+            if isinstance(raw, bool) or not isinstance(raw, int) or raw <= 0:
+                raise ValueError("policy.budget.max_total_tokens must be a positive integer")
+            cap = raw
+    env = os.environ.get("TERMINUS_MAX_TOTAL_TOKENS", "").strip()
+    if env:
+        try:
+            v = int(env)
+        except ValueError:
+            raise ValueError("TERMINUS_MAX_TOTAL_TOKENS must be a positive integer") from None
+        if v <= 0:
+            raise ValueError("TERMINUS_MAX_TOTAL_TOKENS must be a positive integer")
+        cap = v if cap is None else min(cap, v)
+    return cap
+
+
 def wrap_provider(provider, policy: "dict | None"):
-    """按 policy['context'] 决定是否包装；配置非法抛 ValueError。"""
-    if not isinstance(policy, dict):
-        return provider
-    cfg = policy.get("context")
-    if cfg is None:
-        return provider
-    if not isinstance(cfg, dict):
-        raise ValueError("policy.context must be an object")
-    max_tokens = cfg.get("max_tokens")
-    if max_tokens is None:
-        return provider
-    if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 0:
-        raise ValueError("policy.context.max_tokens must be a non-negative integer")
-    if max_tokens == 0:
-        return provider
-    strategy = str(cfg.get("strategy") or "trim_tool_outputs")
-    if strategy not in STRATEGIES:
-        raise ValueError(f"policy.context.strategy must be one of {STRATEGIES}")
-    keep_recent_tools = cfg.get("keep_recent_tools", 1)
-    if isinstance(keep_recent_tools, bool) or not isinstance(keep_recent_tools, int) or keep_recent_tools < 0:
-        raise ValueError("policy.context.keep_recent_tools must be a non-negative integer")
-    tool_excerpt_tokens = cfg.get("tool_excerpt_tokens", DEFAULT_TOOL_EXCERPT_TOKENS)
-    if isinstance(tool_excerpt_tokens, bool) or not isinstance(tool_excerpt_tokens, int) or tool_excerpt_tokens < 0:
-        raise ValueError("policy.context.tool_excerpt_tokens must be a non-negative integer")
-    calibrator = _parse_calibration(cfg.get("calibration"))
-    budget = ContextBudget(budget_tokens=max_tokens, strategy=strategy, keep_recent_tools=keep_recent_tools,
-                           tool_excerpt_tokens=tool_excerpt_tokens)
-    return ContextBudgetProvider(provider, budget, calibrator)
+    """按 policy['context']/budget 包装；配置非法抛 ValueError。"""
+    out = provider
+    cfg = policy.get("context") if isinstance(policy, dict) else None
+    if cfg is not None:
+        if not isinstance(cfg, dict):
+            raise ValueError("policy.context must be an object")
+        max_tokens = cfg.get("max_tokens")
+        if max_tokens is not None:
+            if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 0:
+                raise ValueError("policy.context.max_tokens must be a non-negative integer")
+            if max_tokens > 0:
+                strategy = str(cfg.get("strategy") or "trim_tool_outputs")
+                if strategy not in STRATEGIES:
+                    raise ValueError(f"policy.context.strategy must be one of {STRATEGIES}")
+                keep_recent_tools = cfg.get("keep_recent_tools", 1)
+                if isinstance(keep_recent_tools, bool) or not isinstance(keep_recent_tools, int) or keep_recent_tools < 0:
+                    raise ValueError("policy.context.keep_recent_tools must be a non-negative integer")
+                tool_excerpt_tokens = cfg.get("tool_excerpt_tokens", DEFAULT_TOOL_EXCERPT_TOKENS)
+                if isinstance(tool_excerpt_tokens, bool) or not isinstance(tool_excerpt_tokens, int) or tool_excerpt_tokens < 0:
+                    raise ValueError("policy.context.tool_excerpt_tokens must be a non-negative integer")
+                calibrator = _parse_calibration(cfg.get("calibration"))
+                budget = ContextBudget(budget_tokens=max_tokens, strategy=strategy, keep_recent_tools=keep_recent_tools,
+                                       tool_excerpt_tokens=tool_excerpt_tokens)
+                out = ContextBudgetProvider(provider, budget, calibrator)
+    cap = _token_cap(policy)
+    return TokenBudgetProvider(out, cap) if cap is not None else out

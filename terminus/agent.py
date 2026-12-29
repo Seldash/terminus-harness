@@ -5,7 +5,7 @@ The run loop does exactly four things per step:
   2. if the reply carries a tool_call, pass it through gate() before any side effect
   3. record a trace span (model / tool / guardrail / handoff kinds)
   4. append a Turn
-At most 8 steps. A guardrail deny/halt (or fatal error: model/guardrail/unknown tool/
+At most MAX_STEPS (24) steps; policy budget.max_steps sets a lower cap. A guardrail deny/halt (or fatal error: model/guardrail/unknown tool/
 bad args/max_steps) makes exit != 0; recoverable ToolResult.ok=False alone does not.
 """
 
@@ -18,7 +18,7 @@ from .session import Session, Turn
 from .tool import CallContext, call_tool
 from .trace import now_iso
 
-MAX_STEPS = 8
+MAX_STEPS = 24
 
 
 @dataclass

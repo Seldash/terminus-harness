@@ -1,11 +1,7 @@
 """Run external tool plugins inside bwrap (per-call child process, fail-closed).
 
-Isolation model (S1-S6 of the plugin-sandbox wiring design): each tool call gets a
-fresh bwrap sandbox with --unshare-net/--unshare-pid/--die-with-parent/--new-session,
-a read-only host root, the state root bound read-write at the same path (cwd), the
-plugin dir bound read-only at its own path, a cleared environment (only PATH, HOME and
-TERMINUS_SANDBOX=1) and a 15s timeout / 64KB output cap. A missing or unusable
-bwrap is reported as an error: this module never falls back to in-process calls.
+Fresh bwrap child: unshared net/pid, read-only host root (host files remain readable),
+state root writable, plugin dir read-only, cleared env, 15s/64KB. Full notes: docs/modules/plugin_sandbox.md
 """
 from __future__ import annotations
 
@@ -20,6 +16,17 @@ DEFAULT_BWRAP = "bwrap"
 DEFAULT_TIMEOUT = 15.0
 DEFAULT_MAX_OUTPUT = 65536
 RUNNER = Path(__file__).resolve().parent / "plugin_runner.py"
+_UNSAFE_DIRS = {"/", "/home", "/root", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64",
+                "/opt", "/srv", "/var", "/tmp", "/dev", "/proc", "/boot", "/run"}
+
+
+def _validate_paths(pdir: str, root: str) -> str:
+    """Reject broad/unsafe bind targets (fail-closed before spawning bwrap)."""
+    if root in _UNSAFE_DIRS or pdir in _UNSAFE_DIRS or root == str(Path.home()):
+        return f"refusing broad workdir/plugin_dir: {root!r}, {pdir!r}"
+    if root == pdir or Path(root).is_relative_to(Path(pdir)):
+        return f"plugin_dir must not contain workdir: {pdir!r} vs {root!r}"
+    return ""
 
 
 def sandbox_probe(bwrap: str | None = None) -> str:
@@ -51,6 +58,9 @@ class PluginSandbox:
     def build_argv(self, plugin_dir: Path, workdir: Path, exe: str | None = None) -> list[str]:
         root = str(Path(workdir).resolve())
         pdir = str(Path(plugin_dir).resolve())
+        err = _validate_paths(pdir, root)
+        if err:
+            raise ValueError(err)
         under_tmp = any(x == "/tmp" or x.startswith("/tmp/") for x in (root, pdir, str(RUNNER)))
         tmpfs = [] if under_tmp else ["--tmpfs", "/tmp"]
         return [
@@ -66,9 +76,10 @@ class PluginSandbox:
         exe = shutil.which(self.bwrap)
         if not exe:
             return {"ok": False, "output": "", "error": f"sandbox unavailable: {self.bwrap!r} not found in PATH"}
-        payload = json.dumps({"plugin_dir": str(Path(plugin_dir).resolve()), "args": args if isinstance(args, dict) else {}})
         try:
             argv = self.build_argv(plugin_dir, workdir, exe)
+            payload = json.dumps({"plugin_dir": str(Path(plugin_dir).resolve()),
+                                  "args": args if isinstance(args, dict) else {}})
             p = subprocess.run(argv, input=payload.encode("utf-8"), capture_output=True,
                                timeout=self.timeout, check=False)
         except subprocess.TimeoutExpired:

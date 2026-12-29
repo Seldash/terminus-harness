@@ -79,6 +79,41 @@ def test_runner_protocol_sync_async_stdout_and_errors(tmp_path):
     assert r["ok"] is False and "RuntimeError: kaboom" in r["error"]
 
 
+def test_unsafe_paths_rejected_before_spawn(tmp_path):
+    plugin = _plugin(tmp_path, "X=1\n", "p")
+    fake = _fake(tmp_path, "exit 0", "never_run")
+    sb = PluginSandbox(bwrap=fake)
+    with pytest.raises(ValueError, match="refusing broad"):
+        sb.build_argv(plugin, Path("/"))
+    with pytest.raises(ValueError, match="refusing broad"):
+        sb.build_argv(Path("/home"), tmp_path / "work")
+    with pytest.raises(ValueError, match="must not contain workdir"):
+        sb.build_argv(tmp_path, tmp_path / "sub")
+    r = sb.run(plugin, {}, Path("/"))
+    assert r["ok"] is False and "refusing broad" in r["error"]
+
+
+def test_runner_rejects_entry_escape_and_registers_module(tmp_path):
+    runner = HERE / "terminus" / "plugin_runner.py"
+    d = tmp_path / "esc"
+    d.mkdir()
+    (tmp_path / "evil.py").write_text("class X: pass\n", encoding="utf-8")
+    (d / "manifest.json").write_text(json.dumps(
+        {"name": "esc", "kind": "tool", "version": "1.0.0", "api_version": "1", "entry": "../evil.py"}), encoding="utf-8")
+    p = subprocess.run([sys.executable, str(runner)],
+                       input=json.dumps({"plugin_dir": str(d), "args": {}}),
+                       capture_output=True, text=True, timeout=15, check=False)
+    r = json.loads(p.stdout.strip().splitlines()[-1])
+    assert r["ok"] is False and "escapes plugin dir" in r["error"]
+
+    ok = _plugin(tmp_path, "import sys\nclass T:\n    kind='tool'\n    def call(self,a,c):\n"
+                           "        return {'ok': True, 'output': str(__name__ in sys.modules) + '|你好'}\nPLUGIN=T()\n", "reg")
+    p2 = subprocess.run([sys.executable, str(runner)], input=json.dumps({"plugin_dir": str(ok), "args": {}}),
+                        capture_output=True, text=True, timeout=15, check=False)
+    r2 = json.loads(p2.stdout.strip().splitlines()[-1])
+    assert r2 == {"ok": True, "output": "True|你好", "error": ""}
+
+
 def test_probe_and_run_fail_closed_paths(tmp_path):
     plugin = _plugin(tmp_path, "X=1\n", "p")
     wd = tmp_path / "work"

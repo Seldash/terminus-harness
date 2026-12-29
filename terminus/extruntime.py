@@ -1,16 +1,6 @@
 """External plugin runtime adapters (D1-D5 contract; core-external, stdlib only).
 
-Selectors: provider/channel use ``ext:<name>``; context is a plain plugin name;
-exporters take names. Every adapter fails closed (ContractError or recorded error):
-- ExtProvider: async/sync complete -> dict; timeout (asyncio.wait_for); validates
-  content/tool_call/finish_reason/usage; accumulates ``usage_total``; cost unknown.
-- ExtContext: runs after the built-in ContextBudget trim, before the raw provider;
-  requires a synchronous pure ``transform(messages, policy)``; validates the returned
-  messages (roles, str content, no orphan ``role=tool``); records ``last_error``.
-- ExtChannel: root-confined ``write_artifact`` (pre+post check, rejects traversal and
-  symlink escapes) and ``send``.
-- ExporterRunner: best-effort, deep-copied snapshot, timeout per exporter, errors
-  collected into ``run_json["plugins"]["exporter_errors"]``.
+Full notes: docs/modules/extruntime.md
 """
 from __future__ import annotations
 
@@ -35,6 +25,10 @@ def select_plugin(spec: str, plugins: dict, kind: str):
     if not name:
         raise ContractError("selector 'ext:' is missing a plugin name")
     plugin = plugins.get(name) if isinstance(plugins, dict) else None
+    if isinstance(plugin, dict) and "instance" in plugin:
+        if plugin.get("kind") not in (None, kind):
+            raise ContractError(f"plugin {name!r} is not kind={kind!r}")
+        plugin = plugin["instance"]
     if plugin is None:
         raise ContractError(f"unknown {kind} plugin: {name!r}")
     if getattr(plugin, "kind", None) != kind:
@@ -104,6 +98,7 @@ def validate_messages(messages, who: str = "context plugin") -> list:
     if not isinstance(messages, list) or not messages:
         raise ContractError(f"{who}: must return a non-empty list of messages")
     prev = None
+    chain = False  # True while inside an assistant -> tool... run (allows multi-tool rounds)
     for i, m in enumerate(messages):
         if not isinstance(m, dict):
             raise ContractError(f"{who}: message {i} is not a dict")
@@ -112,10 +107,11 @@ def validate_messages(messages, who: str = "context plugin") -> list:
             raise ContractError(f"{who}: message {i} has invalid role {role!r}")
         if not isinstance(m.get("content"), str):
             raise ContractError(f"{who}: message {i} content must be a str")
-        if role == "tool" and prev != "assistant":
+        if role == "tool" and prev != "assistant" and not chain:
             raise ContractError(f"{who}: orphan role=tool message at index {i}")
         if m.get("tool_call") is not None and not isinstance(m.get("tool_call"), dict):
             raise ContractError(f"{who}: message {i} tool_call must be a dict")
+        chain = role in ("assistant", "tool") and (chain or role == "assistant" or prev == "assistant")
         prev = role
     return messages
 
