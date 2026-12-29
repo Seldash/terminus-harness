@@ -17,15 +17,32 @@ details or secrets in a public issue).
   recorded under `logs/approvals/` (OTP plaintext is not persisted).
 - **Audit export**: `python -m terminus.audit_export` produces a manifest with file
   sha256s, a hash chain and an optional HMAC-SHA256 seal; `verify` detects tampering.
+- **Memory audit**: memory-plugin writes append a hash-chained JSONL event to
+  `logs/memory-audit.jsonl` (metadata only — never memory text); `verify_chain` detects
+  tampering.
 - **Sandboxed exec (optional)**: the `exec` tool is only exposed when `allow.exec` is
   configured and commands run under `bwrap` (no network, read-only root, writable
   workdir only). If `bwrap` is unavailable the tool fails closed; it never falls back to
   un-sandboxed execution.
+- **External plugins (opt-in, `plugins_ext/`)**: loaded only with `--with-plugins`.
+  Before import, all plugin `.py` files are AST-scanned to reject imports of core-6
+  modules; symlinks are rejected; version rollback is refused; loads are audited in
+  `logs/plugins-audit.jsonl`. **Without `--sandbox-tools` plugins run in-process and
+  must be treated as trusted code** — the AST guard is not a security sandbox.
+  `--sandbox-tools` runs `kind=tool` plugins in a fresh `bwrap` child per call
+  (`--unshare-net`, `--unshare-pid`, `--die-with-parent`, read-only host root, state root
+  writable at the same path, plugin dir read-only at `/plugin`, cleared env, 15s/64KB
+  caps). If `bwrap` is missing or cannot create a user namespace, startup fails with
+  exit 2 before any artifact is written; there is no in-process fallback. The read-only
+  root still makes host files readable (same exposure as the `exec` tool).
 
 ## Known limitations
 
-- The tool-level `net` gate does not cover outbound HTTP from the model provider.
-- `exec` sandboxing requires `bwrap`; on hosts that restrict unprivileged user
-  namespaces, `bwrap` may need privileges.
+- The tool-level `net` gate does not cover outbound HTTP from the model provider
+  (including external `provider` plugins selected via `--provider ext:<name>`).
+- `exec` and `--sandbox-tools` sandboxing require `bwrap`; on hosts that restrict
+  unprivileged user namespaces, `bwrap` may need privileges.
+- External plugin sandboxing covers only `kind=tool`; `provider`, `channel`, `context`
+  and `exporter` plugins run in-process.
 - No multi-tenant identity or rate limiting; single-user scope only.
 - No telemetry is collected.

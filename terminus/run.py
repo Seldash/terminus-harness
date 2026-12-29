@@ -19,6 +19,8 @@ from .budget import BudgetExceeded, load_budget, postcheck, precheck
 from .channels.file import FileChannel
 from .compaction import CompactionProvider
 from .context_provider import wrap_provider
+from .extruntime import ContractError, ExtChannel, ExtContext, ExtProvider, ExporterRunner
+from .plugin_sandbox import PluginSandbox, sandbox_probe
 from .continuity import (
     ContinuityConfigError,
     ObservedProvider,
@@ -159,6 +161,36 @@ class DeliverTool(BaseTool):
         return ToolResult(ok=True, output=str(out))
 
 
+class _ExtToolProxy(BaseTool):
+    """Wrap an external 'tool' plugin (duck-typed) as an internal BaseTool."""
+
+    def __init__(self, plugin, name: str, risk: str):
+        self._plugin = plugin
+        self.name = name
+        self.schema = getattr(plugin, "schema", {}) or {}
+        self.risk = risk
+        self.read_only = risk == "read"
+
+    async def call(self, args, ctx):
+        res = await self._plugin.call(args, ctx)
+        if isinstance(res, dict):
+            return ToolResult(bool(res.get("ok")), str(res.get("output", "")), str(res.get("error", "")))
+        return ToolResult(bool(getattr(res, "ok", False)), str(getattr(res, "output", "")), str(getattr(res, "error", "")))
+
+
+class _SandboxedToolProxy(_ExtToolProxy):
+    """External tool plugin executed per call inside bwrap (fail-closed, no in-process fallback)."""
+
+    def __init__(self, plugin, name: str, risk: str, sandbox, plugin_dir: Path, workdir: Path):
+        super().__init__(plugin, name, risk)
+        self._sandbox, self._plugin_dir, self._workdir = sandbox, plugin_dir, workdir
+
+    async def call(self, args, ctx):
+        res = await asyncio.to_thread(
+            self._sandbox.run, self._plugin_dir, args if isinstance(args, dict) else {}, self._workdir)
+        return ToolResult(bool(res.get("ok")), str(res.get("output", "")), str(res.get("error", "")))
+
+
 def _build_tools(channel, extra_exec: bool = False) -> dict:
     tools = [ReadFileTool(), ReadTextTool(), WriteFileTool(), DeliverTool(channel)]
     if extra_exec:
@@ -192,6 +224,15 @@ def main(argv=None) -> int:
                     help="next segment input carries the handoff doc only (not the original task text)")
     ap.add_argument("--handoff-keep", type=int, default=0,
                     help="keep only the newest N handoff .md/.json pairs under handoffs/ (0 = no pruning)")
+    ap.add_argument("--role", default=None, help="role name (must be listed in policy identity.roles)")
+    ap.add_argument("--with-plugins", action="store_true",
+                    help="opt-in: inject matched skill/memory plugin views into instructions and record plugin status")
+    ap.add_argument("--context-plugin", default=None,
+                    help="external context plugin name (needs --with-plugins; stacked after built-in trim)")
+    ap.add_argument("--with-exporters", default="",
+                    help="comma-separated external exporter plugin names (needs --with-plugins)")
+    ap.add_argument("--sandbox-tools", action="store_true",
+                    help="run external kind=tool plugins in bwrap (needs --with-plugins; fail-closed if bwrap unusable)")
     ns = ap.parse_args(argv)
 
     # Terminus 自己的凭据（G1）：~/.config/terminus/secrets.env（0600）或 TERMINUS_SECRETS_FILE；
@@ -216,14 +257,31 @@ def main(argv=None) -> int:
         print(f"policy error: {exc}", file=sys.stderr)
         return 3
 
+    ident = (policy.policy or {}).get("identity") if isinstance(policy.policy, dict) else None
+    ident = ident if isinstance(ident, dict) else {}
+    roles = [str(r) for r in ident.get("roles") or []] or ["default"]
+    role = ns.role or "default"
+    if role not in roles:
+        print(f"policy error: unknown role: {role!r} (allowed: {', '.join(roles)})", file=sys.stderr)
+        return 3
+
     from .providers.openai_compat import provider_names
     allowed_providers = ["mock"] + provider_names()
-    if ns.provider not in allowed_providers:
-        print(f"unknown provider: {ns.provider!r} (allowed: {', '.join(allowed_providers)})", file=sys.stderr)
+    if not (ns.provider in allowed_providers or (ns.provider.startswith("ext:") and ns.with_plugins)):
+        print(f"unknown provider: {ns.provider!r} (allowed: {', '.join(allowed_providers)}, ext:<name>)", file=sys.stderr)
         return 2
-    if ns.channel != "file":
-        print(f"unknown channel: {ns.channel!r} (only 'file')", file=sys.stderr)
+    if ns.channel != "file" and not (ns.channel.startswith("ext:") and ns.with_plugins):
+        print(f"unknown channel: {ns.channel!r} (file or ext:<name>)", file=sys.stderr)
         return 2
+    if (ns.context_plugin or ns.with_exporters or ns.sandbox_tools) and not ns.with_plugins:
+        print("--context-plugin/--with-exporters/--sandbox-tools require --with-plugins", file=sys.stderr)
+        return 2
+    sandbox_bwrap = os.environ.get("TERMINUS_BWRAP") or "bwrap"
+    if ns.sandbox_tools:
+        problem = sandbox_probe(sandbox_bwrap)
+        if problem:
+            print(f"sandbox unavailable: {problem}", file=sys.stderr)
+            return 2
 
     task_path = Path(ns.task)
     try:
@@ -247,6 +305,39 @@ def main(argv=None) -> int:
         return 4
 
     root = state_root()
+    ext_host = None
+    if getattr(ns, "with_plugins", False):
+        from .extplugins import PluginHost, resolve_plugins_dir
+        pdir = resolve_plugins_dir(root)
+        if pdir.is_dir():
+            ext_host = PluginHost(pdir, audit_path=root / "logs" / "plugins-audit.jsonl")
+    ext_provider = ext_channel = ctx_meta = None
+    exporter_metas: list[dict] = []
+
+    def _ext_pick(kind: str, name: str):
+        m = ext_host.get(name) if ext_host is not None else None
+        if m is None or m["kind"] != kind:
+            print(f"unknown {kind}: {name!r}", file=sys.stderr)
+            return None
+        return m
+
+    if ns.provider.startswith("ext:"):
+        ext_provider = _ext_pick("provider", ns.provider[4:])
+        if ext_provider is None:
+            return 2
+    if ns.channel.startswith("ext:"):
+        ext_channel = _ext_pick("channel", ns.channel[4:])
+        if ext_channel is None:
+            return 2
+    if ns.context_plugin:
+        ctx_meta = _ext_pick("context", ns.context_plugin)
+        if ctx_meta is None:
+            return 2
+    for exporter_name in [x.strip() for x in (ns.with_exporters or "").split(",") if x.strip()]:
+        meta = _ext_pick("exporter", exporter_name)
+        if meta is None:
+            return 2
+        exporter_metas.append(meta)
     # 单用户日配额（B-04）：超限零副作用拒绝（exit 4），与运行级 budget 门分开。
     try:
         limits = validate_limits(policy.policy or {})
@@ -259,8 +350,22 @@ def main(argv=None) -> int:
     except QuotaExceeded as exc:
         print(f"quota exceeded: {exc}", file=sys.stderr)
         return 4
-    channel = FileChannel(root=root / "logs")
+    channel = (ExtChannel(ext_channel["instance"], root / "logs") if ext_channel is not None
+               else FileChannel(root=root / "logs"))
     tools = _build_tools(channel, extra_exec=bool((policy.policy.get("allow") or {}).get("exec")))
+    if ext_host is not None:
+        for meta in ext_host.by_kind("tool"):
+            inst = meta["instance"]
+            tname, risk = getattr(inst, "name", None), getattr(inst, "risk", None)
+            if (isinstance(tname, str) and tname and hasattr(inst, "call")
+                    and risk in {"read", "write", "deliver", "exec"} and tname not in tools):
+                if ns.sandbox_tools:
+                    tools[tname] = _SandboxedToolProxy(
+                        inst, tname, risk, PluginSandbox(sandbox_bwrap), ext_host.dir / meta["dir"], root)
+                else:
+                    tools[tname] = _ExtToolProxy(inst, tname, risk)
+            else:
+                ext_host.errors.append(f"{meta['name']}: invalid tool plugin (needs name/risk/call)")
     wanted = task.get("tools")
     if isinstance(wanted, list):
         unknown = [n for n in wanted if n not in tools]
@@ -285,16 +390,26 @@ def main(argv=None) -> int:
     task_label = str(task.get("name") or task_path.stem)
     if ns.provider == "mock":
         provider = MockProvider(steps=steps)
+    elif ext_provider is not None:
+        try:
+            provider = ExtProvider(ext_provider["instance"], timeout=float(ext_provider.get("timeout_s") or 60))
+        except ContractError as exc:
+            print(f"provider config error: {exc}", file=sys.stderr)
+            return 2
     else:
         try:
             provider = OpenAICompatProvider.from_env(ns.provider)
         except ProviderConfigError as exc:
             print(f"provider config error: {exc}", file=sys.stderr)
             return 2
+    ctx_ext = None
     try:
+        if ctx_meta is not None:
+            ctx_ext = ExtContext(provider, ctx_meta["instance"], policy.policy)
+            provider = ctx_ext
         provider = wrap_provider(provider, policy.policy)
         approval_guard = build_approval_guardrail(policy.policy)
-    except ValueError as exc:
+    except (ValueError, ContractError) as exc:
         print(f"policy error: {exc}", file=sys.stderr)
         return 3
     if int(getattr(ns, "compact_tools", 0) or 0) > 0:
@@ -309,6 +424,35 @@ def main(argv=None) -> int:
     instructions = str(task.get("instructions") or "Deterministic smoke agent.")
     session_base = str(task.get("session_id") or "m1")
     base_input = str(task.get("input") or f"Execute task {task_label}")
+    plugin_info: dict = {}
+    if getattr(ns, "with_plugins", False):
+        from .extplugins import PluginHost, resolve_plugins_dir
+        from .memory.plugin import MemoryPlugin
+        from .plugins.skill import PluginCtx, SkillPlugin
+        pctx = PluginCtx(root=root, role=role)
+        sp = SkillPlugin()
+        sp.load(pctx)
+        matched = sp.match(base_input)[:3]
+        mp = MemoryPlugin()
+        mp.load(pctx)
+        mv = mp.view("MEMORY")
+        sections = []
+        for nm in matched:
+            try:
+                sections.append(f"### skill: {nm}\n{sp.read_body(nm, pctx)}")
+            except KeyError:
+                pass
+        if mv["ok"] and mv["view"]:
+            sections.append("### memory\n" + mv["view"])
+        if sections:
+            instructions = instructions + "\n\n" + "\n\n".join(sections)
+        ext_summary = (ext_host.summary() if ext_host is not None
+                       else {"dir": str(resolve_plugins_dir(root)), "plugins": [], "errors": []})
+        plugin_info = {"role": role, "skills_index": len(sp.index()), "skills_matched": matched,
+                       "memory_chars": mv["chars"], "memory_ok": mv["ok"], "memory_errors": mv["errors"],
+                       "external": ext_summary}
+        if ns.sandbox_tools:
+            plugin_info["external"]["sandbox"] = {"enabled": True, "bwrap": sandbox_bwrap, "mode": "per-call"}
     max_segments = 1 + max(0, int(ns.auto_continue or 0))
     handoff_keep = int(getattr(ns, "handoff_keep", 0) or 0) or None
     segments: list[dict] = []
@@ -344,6 +488,9 @@ def main(argv=None) -> int:
             else resume_input(prev_doc_md, base_input, doc_only=bool(getattr(ns, "resume_doc_only", False)))
         )
         result = asyncio.run(agent.run(seg_input, session, trace))
+        if ctx_ext is not None and ctx_ext.last_error:
+            print(f"policy error: {ctx_ext.last_error}", file=sys.stderr)
+            result.exit = 3
         seg_tool_turns = [t for t in session.turns if getattr(t, "role", "") == "tool"]
         tool_calls_used += len(seg_tool_turns)
         ok_tools = sum(
@@ -445,6 +592,8 @@ def main(argv=None) -> int:
     run_json = {
         "run_id": f"run-{trace.trace_id}",
         "task": task_label,
+        "role": role,
+        "plugins": plugin_info,
         "provider": ns.provider,
         "channel": ns.channel,
         "exit": int(result.exit),
@@ -478,6 +627,9 @@ def main(argv=None) -> int:
     }
     if len(segments) > 1:
         run_json["segments"] = segments
+    if exporter_metas:
+        run_json = ExporterRunner({m["name"]: m["instance"] for m in exporter_metas}).run(
+            run_json, trace_path.as_posix() if trace_path else "")
     run_path = root / "logs" / "m1" / "run.json"
     run_path.parent.mkdir(parents=True, exist_ok=True)
     run_path.write_text(json.dumps(run_json, sort_keys=True, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

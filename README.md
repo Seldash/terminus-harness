@@ -6,15 +6,25 @@ Terminus wraps a model loop with **governed execution**: one policy file, fail-c
 guardrails, budgets/quotas, trace records, an approval closed loop, and an auditable
 export format. It is a research-grade prototype — see **Status** below.
 
-## 0.1.0 evidence snapshot
+## 0.1.1 evidence snapshot
 
-- **Tests**: `401 passed, 1 skipped` (Python 3.12 locally; CI runs 3.11 and 3.12 on GitHub
+- **Tests**: `470 passed, 1 skipped` (Python 3.12 locally; CI runs 3.11 and 3.12 on GitHub
   Actions). The one skip is the real-`bwrap` sandbox smoke when the host cannot run `bwrap`.
 - **Sandboxed exec (real `bwrap` smoke, Ubuntu 24.04 as root)**: `echo ok` works; writing
   outside the workdir fails (read-only root); writing inside the workdir works; network is
   unreachable (`Errno 101`).
 - **Audit export**: `build` → `verify` ok; a tampered evidence file or manifest is
   detected; HMAC-SHA256 signing verifies with the right key and fails with a wrong key.
+- **External plugins (opt-in)**: manifest-gated loader (`plugins_ext/`) with a core-6
+  import guard, symlink rejection, version anti-rollback and an audit JSONL; optional
+  adapters for `provider`, `channel`, `context`, `exporter` and `tool` plugins;
+  `--sandbox-tools` runs `kind=tool` plugins per call inside `bwrap` (fail-closed).
+- **Shared library & memory audit**: `--role` (policy `identity.roles`); shared
+  skills/memory are read-only with `all` / `roles:a,b` / `private:<role>` scopes;
+  memory writes append a hash-chained audit line (`logs/memory-audit.jsonl`, metadata
+  only), and the shared-memory publish API rejects duplicate IDs and over-cap records.
+- **Observability**: `python -m terminus.metrics traces/<trace>.jsonl` emits a `metrics/v1`
+  JSON summary (model/tool/guardrail event counts, usage presence, handoff count).
 
 ## Highlights
 
@@ -34,6 +44,21 @@ export format. It is a research-grade prototype — see **Status** below.
   with `--unshare-net`, `--unshare-pid`, read-only root and a single writable workdir.
   Only exposed when `allow.exec` is non-empty; fails closed if `bwrap` is unavailable.
   On hosts that restrict unprivileged user namespaces, `bwrap` may need privileges.
+- **External plugin host (opt-in)**: `--with-plugins` loads `plugins_ext/` manifests
+  (`name`, `kind`, `version`, `api_version: "1"`, `entry`; optional `timeout_s`), rejects
+  core-6 imports and symlinks, refuses version rollback and appends
+  `logs/plugins-audit.jsonl`. Supported kinds: `skill`, `memory`, `provider`, `channel`,
+  `context`, `tool`, `exporter`.
+  - `--provider ext:<name>` / `--channel ext:<name>` — explicit selectors (default
+    `mock`/`file` unchanged; external providers never join the default provider list).
+  - `--context-plugin <name>` — pure `transform(messages, policy)`, stacked **after** the
+    built-in context trim, with role/tool-pairing validation (violations exit 3).
+  - `--with-exporters a,b` — best-effort `export(run_json, trace_path)`; errors are
+    recorded in `run.json["plugins"]["exporter_errors"]` and never change the exit code.
+  - Tools: `name`/`risk`/`call(args, ctx)`; `--sandbox-tools` runs each call in a fresh
+    `bwrap` child (network/pid namespaces unshared, read-only root, state root writable at
+    the same path, plugin dir read-only at `/plugin`, cleared env, 15s / 64KB caps,
+    fail-closed — no in-process fallback). Requires a usable `bwrap` at startup.
 
 ## Quick start
 
@@ -42,6 +67,13 @@ python -m venv .venv && . .venv/bin/activate
 pip install -e .
 python -m terminus.run --task tasks/t1_smoke.json --provider mock --channel file
 # expect: run: exit=0 turns=8
+```
+
+Optional opt-ins:
+
+```bash
+python -m terminus.run --task tasks/t1_smoke.json --provider mock --channel file --with-plugins --role default
+python -m terminus.run --task tasks/t1_smoke.json --provider mock --channel file --with-plugins --sandbox-tools
 ```
 
 Real provider (OpenAI-compatible, e.g. DeepSeek): set `TERMINUS_PROVIDER_API_KEY`
@@ -62,6 +94,12 @@ python -m terminus.audit_export verify --pack <pack_dir>
 # optional: TERMINUS_AUDIT_HMAC_KEY=<secret> python -m terminus.audit_export build ...
 ```
 
+Metrics:
+
+```bash
+python -m terminus.metrics traces/<trace>.jsonl --compact
+```
+
 ## Tests
 
 ```bash
@@ -80,6 +118,16 @@ evaluation helper.)
   (outbound message only); without them it fails closed.
 - `prune` uses file mtimes and never deletes `packs/`; there is no locking against
   concurrent writers.
+- **External plugins are trusted code.** Without `--sandbox-tools` they are imported and
+  called in-process; the AST guard only blocks core-6 imports and symlinks — it is not a
+  security sandbox. Point `plugins_ext/` at trusted directories only. `--sandbox-tools`
+  runs `kind=tool` plugins per call under `bwrap`; it still exposes host files read-only
+  (`--ro-bind / /`, same as the `exec` tool), does not persist module-level plugin state
+  between calls, and requires `bwrap` plus unprivileged user namespaces (or root). Other
+  plugin kinds are not sandboxed.
+- `--with-exporters` is best-effort (errors recorded, exit code untouched); context
+  plugin violations exit 3; unknown/misconfigured selectors exit 2 before creating
+  artifacts.
 
 ## License
 

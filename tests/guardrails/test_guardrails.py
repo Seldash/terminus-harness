@@ -283,7 +283,7 @@ def test_default_policy_file_shape():
         "context": {"max_tokens": 9000, "strategy": "trim_tool_outputs"},
         "approval": {"scopes": [], "approver": "deny"},
         "trace": {"redact": True, "max_bytes": 5000000, "keep": 5},
-        "identity": {"user": "local"},
+        "identity": {"user": "local", "roles": ["default"]},
         "limits": {"daily_runs": 200, "daily_tokens": 500000},
     }
     g = PolicyGuardrail(path=POLICY_PATH)

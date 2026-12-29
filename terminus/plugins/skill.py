@@ -15,6 +15,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..library import TRUST_LAYERS, ScopeError, parse_scope, skill_roots, tree_sha, valid_role
 from ..skill_validate import parse_frontmatter, validate_skill
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -32,6 +33,7 @@ class PluginCtx:
     root: Path
     session: object = None
     trace: object = None
+    role: str = "default"
 
     def __post_init__(self) -> None:
         self.root = Path(self.root)
@@ -46,17 +48,28 @@ class SkillPlugin:
         self._errors: list[str] = []
 
     def _skills_dir(self, ctx: PluginCtx) -> Path:
+        """Legacy local skills dir (derived index is written here when present)."""
         return Path(ctx.root) / "plugins" / "skills"
 
-    def load(self, ctx: PluginCtx) -> None:
-        """Scan L1 frontmatter, rebuild plugins/skills/skill_index.json."""
+    def load(self, ctx: PluginCtx, role: str | None = None) -> None:
+        """Scan L1 frontmatter across role-scoped roots; rebuild skill_index.json.
+
+        Roots (see terminus.library): plugins/skills (legacy, private),
+        roles/<role>/skills (private overlay), library/skills (shared, filtered by
+        scope). Same visible name with different tree sha -> SCOPE_CONFLICT (skipped).
+        """
         self._index = []
         self._loaded = {}
         self._errors = []
-        sdir = self._skills_dir(ctx)
-        entries: list[dict] = []
-        seen: set[str] = set()
-        if sdir.is_dir():
+        role = role or ctx.role
+        if not valid_role(role):
+            self._errors.append(f"invalid role: {role!r}")
+            return
+        root = Path(ctx.root)
+        found: dict[str, list[tuple[dict, str]]] = {}
+        for source, sdir in skill_roots(root, role):
+            if not sdir.is_dir():
+                continue
             for d in sorted(sdir.iterdir(), key=lambda p: p.name):
                 if not d.is_dir() or d.name.startswith("."):
                     continue
@@ -76,24 +89,38 @@ class SkillPlugin:
                     self._errors.append(f"{d.name}: read error: {exc}")
                     continue
                 name = meta.get("name", "").strip()
-                if name in seen:
-                    self._errors.append(f"{d.name}: duplicate skill name {name!r}")
-                    continue
-                seen.add(name)
+                owner = (meta.get("owner_role") or ("default" if source in ("library", "plugins") else role)).strip()
                 try:
-                    rel = skill_md.resolve().relative_to(Path(ctx.root).resolve()).as_posix()
+                    scope = parse_scope(meta.get("scope"), owner_role=owner)
+                except ScopeError as exc:
+                    self._errors.append(f"{d.name}: {exc}")
+                    continue
+                if not scope.visible_to(role):
+                    continue
+                if source != "library" and scope.kind != "private":
+                    self._errors.append(f"{d.name}: shared scope not allowed under {source}")
+                    continue
+                trust = (meta.get("trust") or "community").strip()
+                if trust not in TRUST_LAYERS:
+                    self._errors.append(f"{d.name}: unknown trust {trust!r}")
+                    continue
+                try:
+                    rel = skill_md.resolve().relative_to(root.resolve()).as_posix()
                 except ValueError:
                     rel = str(skill_md)
-                entries.append(
-                    {
-                        "name": name,
-                        "description": meta.get("description", "").strip(),
-                        "path": rel,
-                    }
-                )
+                entry = {"name": name, "description": meta.get("description", "").strip(), "path": rel}
+                found.setdefault(name, []).append((entry, tree_sha(d)))
+        entries: list[dict] = []
+        for name in sorted(found):
+            items = found[name]
+            if len({sha for _entry, sha in items}) > 1:
+                self._errors.append(f"{name}: SCOPE_CONFLICT across roots (different sha256)")
+                continue
+            entries.append(items[0][0])
         self._index = entries
-        if sdir.is_dir():
-            out = sdir / "skill_index.json"
+        legacy = self._skills_dir(ctx)
+        if legacy.is_dir():
+            out = legacy / "skill_index.json"
             out.write_text(json.dumps(self._index, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     def index(self) -> list[dict]:

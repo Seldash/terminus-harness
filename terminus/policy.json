@@ -2,9 +2,13 @@
   "version": 1,
   "deny_by_default": true,
   "allow": {
-    "write": ["logs/"],
+    "write": [
+      "logs/"
+    ],
     "net": [],
-    "deliver": ["logs/"]
+    "deliver": [
+      "logs/"
+    ]
   },
   "budget": {
     "max_steps": 8,
@@ -25,7 +29,10 @@
     "keep": 5
   },
   "identity": {
-    "user": "local"
+    "user": "local",
+    "roles": [
+      "default"
+    ]
   },
   "limits": {
     "daily_runs": 200,

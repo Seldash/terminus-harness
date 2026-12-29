@@ -86,6 +86,14 @@ def check_plugins() -> int:
         print(f"{name}: ok")
         ok += 1
     print(f"plugins: {ok}/{len(plugins)} ok")
+    from .extplugins import PluginHost, resolve_plugins_dir
+    edir = resolve_plugins_dir(root)
+    if edir.is_dir():
+        host = PluginHost(edir)
+        if host.errors:
+            print(f"external: {'; '.join(host.errors)}")
+            return 1
+        print(f"external: {len(host.plugins)} ok")
     return 0 if ok == len(plugins) else 1
 
 

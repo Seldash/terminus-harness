@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ..library import SHARED_CAP, load_shared_memory, shared_block
 from ..plugins.skill import PluginCtx
 
 TARGETS = ("MEMORY", "USER")
@@ -76,11 +77,15 @@ class MemoryPlugin:
         self._root: Path | None = None
         self._texts: dict[str, str] = {}
         self._errors: list[str] = []
+        self._role = "default"
+        self._shared: list[dict] = []
 
     def _memory_dir(self) -> Path:
         if self._root is None:
             raise RuntimeError("load() must be called before using MemoryPlugin")
-        return self._root / "plugins" / "memory"
+        if self._role == "default":
+            return self._root / "plugins" / "memory"
+        return self._root / "roles" / self._role / "memory"
 
     def _path(self, target: str) -> Path:
         return self._memory_dir() / TARGET_FILES[target]
@@ -97,8 +102,11 @@ class MemoryPlugin:
     def load(self, ctx: PluginCtx) -> None:
         """Read MEMORY.md + USER.md into two independent blocks."""
         self._root = Path(ctx.root)
+        self._role = getattr(ctx, "role", "default") or "default"
         self._texts = {}
         self._errors = []
+        self._shared, shared_errs = load_shared_memory(self._root, self._role)
+        self._errors.extend(shared_errs)
         for t in TARGETS:
             p = self._path(t)
             if not p.is_file():
@@ -110,6 +118,33 @@ class MemoryPlugin:
             except (OSError, UnicodeDecodeError) as exc:
                 self._texts[t] = ""
                 self._errors.append(f"{TARGET_FILES[t]}: read error: {exc}")
+
+    def view(self, target: str = "MEMORY") -> dict:
+        """Read-only composed view: shared records + private block (budget fail-closed)."""
+        t = self._norm_target(target)
+        shared = shared_block(self._shared)
+        private = self._texts.get(t, "")
+        parts = [p for p in (shared, private.rstrip("\n")) if p]
+        text = "\n\n".join(parts)
+        errs = []
+        if len(shared) > SHARED_CAP:
+            errs.append(f"SHARED_CAP_EXCEEDED: {len(shared)} > {SHARED_CAP}")
+        if len(text) > self.budget:
+            errs.append(f"BUDGET_EXCEEDED: {len(text)} > {self.budget}")
+        return {"ok": not errs, "block": t, "view": text, "chars": len(text), "budget": self.budget,
+                "shared_chars": len(shared), "shared_cap": SHARED_CAP, "shared_records": len(self._shared),
+                "private_chars": len(private), "errors": errs}
+
+    def _audit(self, target: str, result: str, chars: int, error_code: str = "") -> None:
+        if self._root is None:
+            return
+        try:
+            from .audit import append_event
+            append_event(self._root, {"event": "memory.write", "target": target, "role": self._role,
+                                      "result": result, "chars": chars, "budget": self.budget,
+                                      "error_code": error_code})
+        except Exception as exc:  # noqa: BLE001 - audit must not crash memory ops silently unnoticed
+            self._errors.append(f"audit error: {exc}")
 
     def write(self, target: str, ops: list[MemOp]) -> WriteResult:
         """Apply a whole batch atomically; reject the batch if over budget."""
@@ -132,9 +167,12 @@ class MemoryPlugin:
         self._texts[t] = current
         draft, err = _apply_ops(current, ops)
         if err:
+            self._audit(t, "rejected", len(current), "APPLY_FAILED")
             return WriteResult(False, len(current), self.budget, current, err)
-        chars = len(draft)
+        shared = shared_block(self._shared)
+        chars = len(shared + "\n\n" + draft.rstrip("\n")) if shared else len(draft)
         if chars > self.budget:
+            self._audit(t, "rejected", chars, "BUDGET_EXCEEDED")
             return WriteResult(
                 False,
                 chars,
@@ -145,6 +183,7 @@ class MemoryPlugin:
         self.snapshot(t)
         self._atomic_write(self._path(t), draft)
         self._texts[t] = draft
+        self._audit(t, "ok", chars)
         return WriteResult(True, chars, self.budget, draft)
 
     def snapshot(self, target: str | None = None) -> Path:
@@ -197,6 +236,8 @@ class MemoryPlugin:
         self._root = None
         self._texts = {}
         self._errors = []
+        self._shared = []
+        self._role = "default"
 
 
 __all__ = ["ACTIONS", "MemOp", "MemoryPlugin", "TARGETS", "TARGET_FILES", "WriteResult"]
