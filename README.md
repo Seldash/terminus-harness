@@ -6,11 +6,15 @@ Terminus wraps a model loop with **governed execution**: one policy file, fail-c
 guardrails, budgets/quotas, trace records, an approval closed loop, and an auditable
 export format. It is a research-grade prototype — see **Status** below.
 
-## 0.1.3 evidence snapshot
+## 0.1.4 evidence snapshot
 
 - **Tests**: `493 passed, 1 skipped` in the staged tree (`519 passed, 1 skipped` in the full
   repository; CI runs Python 3.11 and 3.12 on GitHub Actions). The one skip is the
   real-`bwrap` sandbox smoke when the host cannot run `bwrap`.
+- **Distribution excludes the dev-only benchmark**: `terminus/bench.py` is omitted from the
+  built wheel and sdist (`setup.py` build hook + `MANIFEST.in`); wheel = 53 files with no
+  `bench`, installed-wheel mock smoke `exit=0 turns=8`. The module stays in the repository
+  for the test suite.
 - **Hard token budget (B-57)**: optional `policy.budget.max_total_tokens` or
   `TERMINUS_MAX_TOTAL_TOKENS`; the provider wrapper aborts before the next model call once
   cumulative `usage.total_tokens` reaches the cap (`BudgetExceeded`); the last in-flight

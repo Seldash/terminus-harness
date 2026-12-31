@@ -6,7 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 While the project is a pre-1.0 research prototype, releases in the 0.1.x series are
 published as GitHub pre-releases. Dates below are the release dates.
 
-> **0.1.3 is the current latest public release.**
+> **0.1.4 is the current latest public release.**
+
+## [0.1.4] - 2026-12-31
+
+Packaging fix (pre-release). Tag `v0.1.4`.
+
+**Release evidence:** staged tree `493 passed, 1 skipped` (full repository `519 passed,
+1 skipped`); CI green on Python 3.11 and 3.12. Implementation 7,837 lines, core 1,012.
+
+### Changed
+
+- **The dev-only benchmark harness no longer ships in distributions.** `terminus/bench.py`
+  (which references a local comparison CLI) is excluded at build time: a `setup.py` build
+  hook (`build_py`) drops `terminus.bench`, and `MANIFEST.in` excludes
+  `terminus/bench.py` from the sdist. Verified on 0.1.4: the wheel contains 53 files and
+  no `bench`, the installed wheel passes the mock smoke (`exit=0 turns=8`), and the sdist
+  contains no `bench`. The module stays in the repository for tests and acceptance
+  checks (2.3/2.6).
+- Positioning wording: this project is a **governed execution base** (thin harness plus
+  an auditable governance layer); it is not a general-purpose coding agent.
 
 ## [0.1.3] - 2026-12-30
 
