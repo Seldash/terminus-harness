@@ -6,8 +6,13 @@ Terminus wraps a model loop with **governed execution**: one policy file, fail-c
 guardrails, budgets/quotas, trace records, an approval closed loop, and an auditable
 export format. It is a research-grade prototype — see **Status** below.
 
-## 0.1.5 evidence snapshot
+## 0.2.0 evidence snapshot
 
+- **Stage 0–3 evidence (internal)**: a fixed 5-task L3 scenario passes 15/15 on a real
+  provider (deepseek-flash) after one task was redesigned to use byte/line metadata
+  (the built-in tools cannot compute hashes); the installed CLI re-check scores 5/5
+  (30,954 tokens); audit pack build/verify passes; daily encrypted state backup and a
+  best-effort daily ledger line are wired via systemd timers.
 - **Observability schema `obs/v2` (P1)**: every `run.json` now carries a frozen `version`
   block (`runtime`, `policy_sha256`, `skills_sha256` or `null`+reason, `model {provider, model}`)
   and `budget.max_total_tokens` / `budget.hit`; guardrail trace events get a stable

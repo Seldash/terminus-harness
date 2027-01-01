@@ -6,7 +6,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 While the project is a pre-1.0 research prototype, releases in the 0.1.x series are
 published as GitHub pre-releases. Dates below are the release dates.
 
-> **0.1.5 is the current latest public release.**
+> **0.2.0 is the current latest public release.**
+
+## [0.2.0] - 2027-01-01
+
+First minor release after stages 0–3 of the internal long-term plan passed — pre-release.
+Tag `v0.2.0`. Content equals 0.1.5 (see below) plus the stage evidence recorded in the
+public README snapshot.
+
+**Release evidence:** staged tree `499 passed, 1 skipped` (full repository `525 passed,
+1 skipped`); CI green on Python 3.11 and 3.12. Implementation 7,905 lines, core 1,012.
+
+### Stage evidence (internal, summarised)
+
+- Fixed 5-task scenario (L3, file+pattern checks), 3 repeats on a real provider:
+  15/15 passed after one task was redesigned to be checkable with the built-in tools
+  (byte/line metadata instead of sha256).
+- Deployed re-check on the installed CLI (`/opt/terminus/venv`): 5/5 passed, 30,954
+  tokens, guardrail denials 0; run.json carries the `obs/v2` version block.
+- Audit loop: audit pack build → verify ok; prune keeps raw traces 90 d and daily
+  ledgers 400 d; credential-rotation script drill (backup 0600, read-back, rollback).
+- Backup: daily systemd timer archives the state root to an encrypted remote
+  (snapshot 13,891 B), plus a best-effort daily ledger line per run.
+
+### Unchanged vs 0.1.5
+
+- No new modules beyond 0.1.5; the `obs/v2` P1 fields, budget observability,
+  guardrail `rule_id` and version constant are as described in the 0.1.5 entry.
 
 ## [0.1.5] - 2027-01-01
 
