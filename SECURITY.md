@@ -17,6 +17,9 @@ details or secrets in a public issue).
   recorded under `logs/approvals/` (OTP plaintext is not persisted).
 - **Audit export**: `python -m terminus.audit_export` produces a manifest with file
   sha256s, a hash chain and an optional HMAC-SHA256 seal; `verify` detects tampering.
+- **Version block**: `run.json["version"]` carries only hashes, version numbers and model
+  names (`policy_sha256`, skill-roots hash, `runtime`, `model`) — never prompts, args or
+  credentials; guardrail `rule_id` is a code→rule mapping added to trace attrs after flush.
 - **Memory audit**: memory-plugin writes append a hash-chained JSONL event to
   `logs/memory-audit.jsonl` (metadata only — never memory text); `verify_chain` detects
   tampering.

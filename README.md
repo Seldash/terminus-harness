@@ -6,9 +6,14 @@ Terminus wraps a model loop with **governed execution**: one policy file, fail-c
 guardrails, budgets/quotas, trace records, an approval closed loop, and an auditable
 export format. It is a research-grade prototype — see **Status** below.
 
-## 0.1.4 evidence snapshot
+## 0.1.5 evidence snapshot
 
-- **Tests**: `493 passed, 1 skipped` in the staged tree (`519 passed, 1 skipped` in the full
+- **Observability schema `obs/v2` (P1)**: every `run.json` now carries a frozen `version`
+  block (`runtime`, `policy_sha256`, `skills_sha256` or `null`+reason, `model {provider, model}`)
+  and `budget.max_total_tokens` / `budget.hit`; guardrail trace events get a stable
+  `rule_id` (`policy.allow`, `credential.gate`, `approval.scope`, …) stamped after flush.
+  Hashes only — no prompts, args or credentials.
+- **Tests**: `499 passed, 1 skipped` in the staged tree (`525 passed, 1 skipped` in the full
   repository; CI runs Python 3.11 and 3.12 on GitHub Actions). The one skip is the
   real-`bwrap` sandbox smoke when the host cannot run `bwrap`.
 - **Distribution excludes the dev-only benchmark**: `terminus/bench.py` is omitted from the

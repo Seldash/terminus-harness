@@ -18,7 +18,7 @@ from .approver import build_approval_guardrail
 from .budget import BudgetExceeded, load_budget, postcheck, precheck
 from .channels.file import FileChannel
 from .compaction import CompactionProvider
-from .context_provider import wrap_provider
+from .context_provider import token_cap, wrap_provider
 from .extruntime import ContractError, ExtChannel, ExtContext, ExtProvider, ExporterRunner
 from .plugin_sandbox import PluginSandbox, sandbox_probe
 from .continuity import (
@@ -32,8 +32,9 @@ from .continuity import (
     write_handoff,
 )
 from .credentials import CredentialGuardrail
-from .guardrail import PolicyGuardrail, PolicyMissing
+from .guardrail import PolicyGuardrail, PolicyMissing, default_policy_path
 from .handoff import Handoff
+from .obs_version import budget_block, skills_block, version_block
 from .paths import state_root
 from .providers.mock import MockProvider
 from .providers.openai_compat import OpenAICompatProvider, ProviderConfigError
@@ -305,6 +306,9 @@ def main(argv=None) -> int:
         return 4
 
     root = state_root()
+    version_info = version_block(
+        default_policy_path(), ns.provider, _provider_model(ns.provider),
+        skills_block(root, role, bool(getattr(ns, "with_plugins", False))))
     ext_host = None
     if getattr(ns, "with_plugins", False):
         from .extplugins import PluginHost, resolve_plugins_dir
@@ -573,7 +577,9 @@ def main(argv=None) -> int:
         "channel": ns.channel,
         "exit": int(result.exit),
         "turns": int(result.turns),
+        "version": version_info,
         "budget": {
+            **budget_block(token_cap(policy.policy), provider),
             "tool_calls_used": tool_calls_used,
             "cost_usd": cost_used,
             "exceeded": budget_exceeded,

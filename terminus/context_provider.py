@@ -164,7 +164,7 @@ class TokenBudgetProvider:
         return reply
 
 
-def _token_cap(policy: "dict | None") -> "int | None":
+def token_cap(policy: "dict | None") -> "int | None":
     cap = None
     if isinstance(policy, dict) and isinstance(policy.get("budget"), dict):
         raw = policy["budget"].get("max_total_tokens")
@@ -209,5 +209,5 @@ def wrap_provider(provider, policy: "dict | None"):
                 budget = ContextBudget(budget_tokens=max_tokens, strategy=strategy, keep_recent_tools=keep_recent_tools,
                                        tool_excerpt_tokens=tool_excerpt_tokens)
                 out = ContextBudgetProvider(provider, budget, calibrator)
-    cap = _token_cap(policy)
+    cap = token_cap(policy)
     return TokenBudgetProvider(out, cap) if cap is not None else out

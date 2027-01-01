@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 
+from .obs_version import rule_id as _rule_id
 from .tracelog import redact_text
 
 EXCERPT_CHARS = 200
@@ -131,6 +132,8 @@ def stamp_trace(path, session_id: str) -> int:
             obj["attrs"] = attrs
         attrs["seq"] = n + 1
         attrs.setdefault("session_id", session_id)
+        if obj.get("kind") == "guardrail":
+            attrs.setdefault("rule_id", _rule_id(attrs))
         out.append(json.dumps(obj, sort_keys=True, ensure_ascii=False))
         n += 1
     tmp = p.with_name(p.name + ".tmp")

@@ -6,7 +6,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 While the project is a pre-1.0 research prototype, releases in the 0.1.x series are
 published as GitHub pre-releases. Dates below are the release dates.
 
-> **0.1.4 is the current latest public release.**
+> **0.1.5 is the current latest public release.**
+
+## [0.1.5] - 2027-01-01
+
+Observability schema v2 (P1, additive) — pre-release. Tag `v0.1.5`.
+
+**Release evidence:** staged tree `499 passed, 1 skipped` (full repository `525 passed,
+1 skipped`); CI green on Python 3.11 and 3.12. Implementation 7,905 lines, core 1,012.
+
+### Added
+
+- **Run version block (`run.json["version"]`, schema `obs/v2`)**: computed once per run and
+  frozen for that run — `runtime`, `policy_sha256` (sha256 of the loaded policy file),
+  `skills_sha256` (hash over existing skill roots when `--with-plugins` is used, else
+  `null` with `skills_reason`), and `model {provider, model}`. Hashes only — no bodies or
+  credentials.
+- **Budget observability**: `run.json["budget"]` gains `max_total_tokens` (effective cap =
+  `min(policy.budget.max_total_tokens, TERMINUS_MAX_TOTAL_TOKENS)`) and `hit` (whether the
+  hard token stop fired); the existing keys are unchanged.
+- **Guardrail `rule_id`**: `stamp_trace` adds `attrs.rule_id` to `guardrail` events
+  (`policy.allow`, `credential.gate`, `approval.scope`, `guardrail.required`,
+  `guardrail.error`, …) without changing core-6, `trace.KINDS` or `EVENT_KEYS`.
+
+### Changed
+
+- `__version__` (0.1.5) is the runtime version reported in the version block.
+- `terminus.context_provider.token_cap` is public (was `_token_cap`); `run.py` reuses it
+  for the budget block.
+
+### Tests
+
+- `tests/test_obs_v2.py` (6 cases): version block shape/policy sha/frozen, budget block
+  cap+hit, backward-compatible `run.json` keys, guardrail `rule_id` stamping, skill-root
+  hashing, no bodies in the version block.
 
 ## [0.1.4] - 2026-12-31
 
